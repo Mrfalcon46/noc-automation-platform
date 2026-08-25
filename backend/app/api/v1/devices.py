@@ -1,0 +1,223 @@
+"""
+Devices & Device Groups REST API Endpoints.
+
+  GET    /api/v1/devices              → List devices with filtering & search
+  POST   /api/v1/devices              → Create a new device manually
+  GET    /api/v1/devices/{id}         → Get device details
+  PUT    /api/v1/devices/{id}         → Update device details
+  DELETE /api/v1/devices/{id}         → Remove device
+  POST   /api/v1/devices/sync         → Trigger device synchronization from LibreNMS
+  GET    /api/v1/devices/groups       → List all device groups
+  POST   /api/v1/devices/groups       → Create a new device group
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_user, get_db, require_role
+from app.models.device import Device, DeviceGroup, device_group_members
+from app.models.user import User, UserRole
+from app.schemas.device import (
+    DeviceCreate,
+    DeviceGroupCreate,
+    DeviceGroupResponse,
+    DeviceResponse,
+    DeviceUpdate,
+)
+from app.tasks.device_tasks import sync_devices_task
+
+router = APIRouter()
+
+
+# ── Device Groups ────────────────────────────────────────────────
+@router.get("/groups", response_model=list[DeviceGroupResponse])
+async def list_device_groups(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """List all device groups with member device counts."""
+    query = (
+        select(
+            DeviceGroup,
+            func.count(device_group_members.c.device_id).label("device_count"),
+        )
+        .outerjoin(device_group_members, DeviceGroup.id == device_group_members.c.group_id)
+        .group_by(DeviceGroup.id)
+        .order_by(DeviceGroup.name.asc())
+    )
+    result = await db.execute(query)
+    groups = []
+    for group, count in result.all():
+        group_dict = {
+            "id": group.id,
+            "name": group.name,
+            "description": group.description,
+            "created_at": group.created_at,
+            "device_count": count,
+        }
+        groups.append(group_dict)
+    return groups
+
+
+@router.post("/groups", response_model=DeviceGroupResponse, status_code=status.HTTP_201_CREATED)
+async def create_device_group(
+    payload: DeviceGroupCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Create a new device grouping."""
+    existing = await db.execute(select(DeviceGroup).where(DeviceGroup.name == payload.name))
+    if existing.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Device group '{payload.name}' already exists",
+        )
+
+    group = DeviceGroup(name=payload.name, description=payload.description)
+    db.add(group)
+    await db.flush()
+    await db.refresh(group)
+    return {
+        "id": group.id,
+        "name": group.name,
+        "description": group.description,
+        "created_at": group.created_at,
+        "device_count": 0,
+    }
+
+
+# ── Devices CRUD ─────────────────────────────────────────────────
+@router.get("", response_model=list[DeviceResponse])
+async def list_devices(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    search: str | None = Query(None, description="Search hostname or IP address"),
+    vendor: str | None = Query(None, description="Filter by vendor driver (cisco_ios, arista_eos)"),
+    status: str | None = Query(None, description="Filter by status (active, down, maintenance)"),
+    site_id: int | None = Query(None, description="Filter by site ID"),
+    group_id: int | None = Query(None, description="Filter by device group ID"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """List network devices with filtering, grouping, and search."""
+    query = select(Device).order_by(Device.hostname.asc())
+
+    if search:
+        query = query.where(
+            or_(
+                Device.hostname.ilike(f"%{search}%"),
+                Device.ip_address.ilike(f"%{search}%"),
+            )
+        )
+    if vendor:
+        query = query.where(Device.vendor == vendor)
+    if status:
+        query = query.where(Device.status == status)
+    if site_id:
+        query = query.where(Device.site_id == site_id)
+    if group_id:
+        query = query.join(Device.groups).where(DeviceGroup.id == group_id).distinct()
+
+    query = query.offset(skip).limit(limit)
+    result = await db.execute(query)
+    return result.scalars().all()
+
+
+@router.post("", response_model=DeviceResponse, status_code=status.HTTP_201_CREATED)
+async def create_device(
+    payload: DeviceCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Add a new network device manually."""
+    device = Device(
+        hostname=payload.hostname,
+        ip_address=payload.ip_address,
+        vendor=payload.vendor,
+        hardware=payload.hardware,
+        os_version=payload.os_version,
+        location=payload.location,
+        status=payload.status,
+        site_id=payload.site_id,
+        credential_id=payload.credential_id,
+        librenms_id=payload.librenms_id,
+    )
+    db.add(device)
+    await db.flush()
+    await db.refresh(device)
+    return device
+
+
+@router.get("/{device_id}", response_model=DeviceResponse)
+async def get_device(
+    device_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """Get single device details."""
+    result = await db.execute(select(Device).where(Device.id == device_id))
+    device = result.scalar_one_or_none()
+    if not device:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Device with ID {device_id} not found",
+        )
+    return device
+
+
+@router.put("/{device_id}", response_model=DeviceResponse)
+async def update_device(
+    device_id: int,
+    payload: DeviceUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Update device properties."""
+    result = await db.execute(select(Device).where(Device.id == device_id))
+    device = result.scalar_one_or_none()
+    if not device:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Device with ID {device_id} not found",
+        )
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(device, field, value)
+
+    await db.flush()
+    await db.refresh(device)
+    return device
+
+
+@router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_device(
+    device_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Delete a device (Admin only)."""
+    result = await db.execute(select(Device).where(Device.id == device_id))
+    device = result.scalar_one_or_none()
+    if not device:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Device with ID {device_id} not found",
+        )
+
+    await db.delete(device)
+    await db.flush()
+
+
+@router.post("/sync")
+async def trigger_device_sync(
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Trigger an asynchronous device inventory sync task from LibreNMS."""
+    task = sync_devices_task.delay()
+    return {
+        "message": "Device sync task enqueued",
+        "task_id": task.id,
+    }

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "noc-platform"
+version = "1.0.0"
+description = "NOC Automation Platform — LibreNMS, Ticketing, Config Push, WhatsApp Notifications"
+requires-python = ">=3.11"
+
+[project.scripts]
+noc = "app.cli.entrypoint:cli"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/cli/*", "tests/*"]

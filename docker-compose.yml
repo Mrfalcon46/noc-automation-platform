@@ -1,0 +1,197 @@
+version: '3.8'
+
+services:
+  # ── PostgreSQL Database (Contract C1) ─────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: noc-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-noc_platform}
+      POSTGRES_USER: ${DB_USER:-noc_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-noc_secure_pass_2026}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-noc_admin} -d ${DB_NAME:-noc_platform}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - noc-net
+
+  # ── Redis Broker (Celery Queues — Contract C2, noeviction) ────
+  redis-broker:
+    image: redis:7-alpine
+    container_name: noc-redis-broker
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    volumes:
+      - redis_broker_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - noc-net
+
+  # ── Redis Cache (App Cache & Device Locks — LRU eviction) ─────
+  redis-cache:
+    image: redis:7-alpine
+    container_name: noc-redis-cache
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_cache_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - noc-net
+
+  # ── WhatsApp Gateway (Evolution API — Option 1 QR Pairing) ───
+  whatsapp-gateway:
+    image: atendai/evolution-api:v1.8.2
+    container_name: noc-whatsapp-gateway
+    restart: unless-stopped
+    environment:
+      SERVER_URL: ${WHATSAPP_GATEWAY_URL:-http://whatsapp-gateway:8080}
+      AUTHENTICATION_API_KEY: ${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}
+      DATABASE_ENABLED: "false"
+      LOG_LEVEL: "ERROR,WARN"
+    ports:
+      - "8080:8080"
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks:
+      - noc-net
+
+  # ── FastAPI Backend API Server ────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: noc-backend
+    restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    environment:
+      - APP_NAME=${APP_NAME:-NOC Automation Platform}
+      - DEBUG=${DEBUG:-false}
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - DATABASE_ASYNC_URL=postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - CELERY_BROKER_URL=redis://redis-broker:6379/0
+      - CACHE_REDIS_URL=redis://redis-cache:6379/0
+      - EVOLUTION_API_URL=http://whatsapp-gateway:8080
+      - EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}
+      - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
+      - LIBRENMS_URL=${LIBRENMS_URL}
+      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-broker:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+    networks:
+      - noc-net
+
+  # ── Celery Default Worker (Alerts & Notifications) ────────────
+  celery-default:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: noc-celery-default
+    restart: unless-stopped
+    command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "default", "-c", "2", "-l", "info"]
+    environment:
+      - APP_NAME=${APP_NAME:-NOC Automation Platform}
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - CELERY_BROKER_URL=redis://redis-broker:6379/0
+      - CACHE_REDIS_URL=redis://redis-cache:6379/0
+      - EVOLUTION_API_URL=http://whatsapp-gateway:8080
+      - EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}
+      - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-broker:
+        condition: service_healthy
+    networks:
+      - noc-net
+
+  # ── Celery Config Worker (Dedicated Switch Config Queue - C3) ──
+  celery-config:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: noc-celery-config
+    restart: unless-stopped
+    command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "config", "-c", "1", "-l", "info"]
+    environment:
+      - APP_NAME=${APP_NAME:-NOC Automation Platform}
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - CELERY_BROKER_URL=redis://redis-broker:6379/0
+      - CACHE_REDIS_URL=redis://redis-cache:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-broker:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+    networks:
+      - noc-net
+
+  # ── Celery Beat Scheduler (Periodic Alert Polling) ────────────
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: noc-celery-beat
+    restart: unless-stopped
+    command: ["celery", "-A", "app.celery_app.celery", "beat", "-l", "info"]
+    environment:
+      - APP_NAME=${APP_NAME:-NOC Automation Platform}
+      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - CELERY_BROKER_URL=redis://redis-broker:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis-broker:
+        condition: service_healthy
+    networks:
+      - noc-net
+
+  # ── Frontend Web Console & Nginx Edge Reverse Proxy ───────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: noc-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - noc-net
+
+networks:
+  noc-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_broker_data:
+  redis_cache_data:
+  evolution_instances:

@@ -1,0 +1,57 @@
+"""
+Unit tests for NetmikoDriver with mocked SSH ConnectHandler and Redis locks.
+"""
+
+from unittest.mock import MagicMock, patch
+
+from app.models.device import Device
+from app.services.netmiko_driver import NetmikoDriver
+
+
+def test_push_configuration_with_mocked_ssh():
+    driver = NetmikoDriver()
+    device = Device(
+        id=99,
+        hostname="sw-core-lab",
+        ip_address="192.168.1.100",
+        vendor="cisco_ios",
+    )
+
+    mock_connect_instance = MagicMock()
+    mock_connect_instance.send_command.return_value = "hostname sw-core-lab\ninterface Gi0/1\n"
+    mock_connect_instance.send_config_set.return_value = "vlan 500\nname SECURE_MGMT\n"
+    mock_connect_instance.save_config.return_value = "[OK] Configuration saved."
+
+    # Mock ConnectHandler context manager and Redis lock
+    with (
+        patch("app.services.netmiko_driver.ConnectHandler") as mock_connect,
+        patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
+        patch("app.services.netmiko_driver.sync_release_device_lock") as mock_release,
+    ):
+        mock_connect.return_value.__enter__.return_value = mock_connect_instance
+
+        result = driver.push_configuration(
+            device=device,
+            config_commands=["vlan 500", "name SECURE_MGMT"],
+        )
+
+        assert result["status"] == "success"
+        assert "vlan 500" in result["output_log"]
+        assert result["pre_change_backup"] == "hostname sw-core-lab\ninterface Gi0/1"
+        assert result["duration_ms"] >= 0
+        mock_release.assert_called_once()
+
+
+def test_push_configuration_aborts_when_device_locked():
+    driver = NetmikoDriver()
+    device = Device(
+        id=101,
+        hostname="sw-busy-01",
+        ip_address="192.168.1.101",
+        vendor="cisco_ios",
+    )
+
+    with patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=False):
+        result = driver.push_configuration(device, ["no shutdown"])
+        assert result["status"] == "failed"
+        assert "locked by another active operation" in result["error"]

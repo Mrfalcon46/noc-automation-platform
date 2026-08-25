@@ -1,0 +1,68 @@
+"""
+Pytest configuration and global fixtures.
+"""
+
+import pytest
+from app.api.deps import get_current_user, get_db
+from app.core.database import Base
+from app.core.security import create_access_token
+from app.main import app
+from app.models.user import User, UserRole
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+# SQLite in-memory engine for async tests
+TEST_ASYNC_DB_URL = "sqlite+aiosqlite:///:memory:"
+
+
+@pytest.fixture(scope="function")
+async def test_async_session():
+    """Async database session connected to an in-memory SQLite database."""
+    engine = create_async_engine(TEST_ASYNC_DB_URL, echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    AsyncSessionMaker = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    async with AsyncSessionMaker() as session:
+        yield session
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await engine.dispose()
+
+
+@pytest.fixture
+def test_admin_user() -> User:
+    """Mock admin user object."""
+    return User(
+        id=1,
+        email="admin@noc.local",
+        full_name="NOC Admin",
+        role=UserRole.ADMIN,
+        is_active=True,
+    )
+
+
+@pytest.fixture
+def admin_token() -> str:
+    """Valid JWT access token for admin user."""
+    return create_access_token(subject="admin@noc.local", role="admin")
+
+
+@pytest.fixture
+def auth_headers(admin_token: str) -> dict:
+    """Authorization headers with admin Bearer token."""
+    return {"Authorization": f"Bearer {admin_token}"}
+
+
+@pytest.fixture
+async def async_client(test_async_session: AsyncSession, test_admin_user: User):
+    """Async HTTP client with DB and Auth dependency overrides."""
+    app.dependency_overrides[get_db] = lambda: test_async_session
+    app.dependency_overrides[get_current_user] = lambda: test_admin_user
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+    app.dependency_overrides.clear()

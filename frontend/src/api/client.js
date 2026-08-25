@@ -1,0 +1,103 @@
+import axios from 'axios';
+
+const api = axios.create({
+  baseURL: '/api/v1',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+// Request Interceptor: Attach Access Token
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('noc_access_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Response Interceptor: Auto Refresh Token on 401
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error.config;
+    if (error.response?.status === 401 && !originalRequest._retry) {
+      originalRequest._retry = true;
+      const refreshToken = localStorage.getItem('noc_refresh_token');
+      if (refreshToken) {
+        try {
+          const res = await axios.post('/api/v1/auth/refresh', {
+            refresh_token: refreshToken,
+          });
+          const newAccessToken = res.data.access_token;
+          localStorage.setItem('noc_access_token', newAccessToken);
+          originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+          return api(originalRequest);
+        } catch (refreshErr) {
+          localStorage.removeItem('noc_access_token');
+          localStorage.removeItem('noc_refresh_token');
+          window.location.href = '/login';
+        }
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+export const authApi = {
+  login: (email, password) => api.post('/auth/login', { email, password }),
+  me: () => api.get('/auth/me'),
+};
+
+export const alertsApi = {
+  list: (params) => api.get('/alerts', { params }),
+  summary: () => api.get('/alerts/summary'),
+  acknowledge: (id, note) => api.post(`/alerts/${id}/ack`, { note }),
+};
+
+export const devicesApi = {
+  list: (params) => api.get('/devices', { params }),
+  get: (id) => api.get(`/devices/${id}`),
+  sync: () => api.post('/devices/sync'),
+  getBackups: (id) => api.get(`/config-jobs/devices/${id}/backups`),
+};
+
+export const ticketsApi = {
+  list: (params) => api.get('/tickets', { params }),
+  get: (id) => api.get(`/tickets/${id}`),
+  update: (id, data) => api.patch(`/tickets/${id}`, data),
+  assign: (id, engineerId) => api.post(`/tickets/${id}/assign`, { engineer_id: engineerId }),
+  addComment: (id, comment, isInternal = false) =>
+    api.post(`/tickets/${id}/comments`, { comment, is_internal: isInternal }),
+};
+
+export const templatesApi = {
+  list: () => api.get('/templates'),
+  preview: (data) => api.post('/templates/preview', data),
+  seed: () => api.post('/templates/seed'),
+};
+
+export const configJobsApi = {
+  list: (params) => api.get('/config-jobs', { params }),
+  get: (jobId) => api.get(`/config-jobs/${jobId}`),
+  submit: (data) => api.post('/config-jobs', data),
+  getBackup: (backupId) => api.get(`/config-jobs/backups/${backupId}`),
+};
+
+export const engineersApi = {
+  list: (params) => api.get('/engineers', { params }),
+  create: (data) => api.post('/engineers', data),
+  toggleOnCall: (id, isOnCall) => api.patch(`/engineers/${id}`, { is_on_call: isOnCall }),
+  importCsv: (formData) =>
+    api.post('/engineers/import-csv', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+};
+
+export const notificationsApi = {
+  getStatus: () => api.get('/notifications/status'),
+  getQrCode: () => api.get('/notifications/qr-code'),
+  sendTest: (phone, message) => api.post('/notifications/test', { phone, message }),
+};
+
+export default api;

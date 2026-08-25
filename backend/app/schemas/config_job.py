@@ -1,0 +1,105 @@
+"""
+ConfigTemplate, ConfigBackup, ConfigJob, and ConfigResult Pydantic Schemas.
+"""
+
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+# ── ConfigTemplate Schemas ───────────────────────────────────────
+class ConfigTemplateBase(BaseModel):
+    name: str = Field(..., max_length=100)
+    description: str | None = Field(None, max_length=255)
+    vendor: str = Field("cisco_ios", max_length=50)
+    content: str
+    variables_schema: dict | None = None
+
+
+class ConfigTemplateCreate(ConfigTemplateBase):
+    pass
+
+
+class ConfigTemplateUpdate(BaseModel):
+    name: str | None = Field(None, max_length=100)
+    description: str | None = Field(None, max_length=255)
+    vendor: str | None = Field(None, max_length=50)
+    content: str | None = None
+    variables_schema: dict | None = None
+
+
+class ConfigTemplatePreviewRequest(BaseModel):
+    template_id: int | None = None
+    content: str | None = None
+    template_content: str | None = None
+    variables: dict = {}
+
+
+class ConfigTemplatePreviewResponse(BaseModel):
+    rendered_config: str
+    variables_used: dict | None = None
+    errors: list[str] | None = None
+
+
+class ConfigTemplateResponse(ConfigTemplateBase):
+    id: int
+    created_by_id: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ── ConfigBackup Schemas ─────────────────────────────────────────
+class ConfigBackupResponse(BaseModel):
+    id: int
+    device_id: int
+    backup_type: str
+    job_id: int | None = None
+    created_at: datetime
+    config_text: str
+
+    model_config = {"from_attributes": True}
+
+
+# ── ConfigResult Schemas ─────────────────────────────────────────
+class ConfigResultResponse(BaseModel):
+    id: int
+    job_id: int
+    device_id: int
+    status: str
+    rendered_config: str | None = None
+    output_log: str | None = None
+    error_message: str | None = None
+    execution_duration_ms: int | None = None
+    backup_id: int | None = None
+    executed_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# ── ConfigJob Schemas ────────────────────────────────────────────
+class ConfigJobCreate(BaseModel):
+    template_id: int | None = None
+    raw_commands: str | None = None
+    device_ids: list[int] = Field(..., min_length=1)
+    variables: dict | None = {}
+
+
+class ConfigJobResponse(BaseModel):
+    id: int
+    job_id: str
+    template_id: int | None = None
+    raw_commands: str | None = None
+    variables: dict | None = None
+    status: str
+    total_devices: int
+    success_count: int
+    failed_count: int
+    created_by_id: int | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    results: list[ConfigResultResponse] | None = []
+
+    model_config = {"from_attributes": True}

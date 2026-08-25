@@ -1,0 +1,85 @@
+"""
+Integration tests for Config Templates and Config Jobs REST API endpoints.
+"""
+
+from unittest.mock import patch
+
+import pytest
+from app.models.device import Device
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+@pytest.mark.asyncio
+async def test_templates_crud_and_preview(
+    async_client: AsyncClient,
+    test_async_session: AsyncSession,
+    auth_headers: dict,
+):
+    # Step 1: Create template
+    payload = {
+        "name": "BGP Peer Provisioning",
+        "description": "Configure eBGP neighbor peering",
+        "vendor": "cisco_ios",
+        "content": "router bgp {{ local_asn }}\n neighbor {{ peer_ip }} remote-as {{ remote_asn }}\n",
+        "variables_schema": {
+            "local_asn": {"type": "integer", "required": True},
+            "peer_ip": {"type": "string", "required": True},
+            "remote_asn": {"type": "integer", "required": True},
+        },
+    }
+    create_res = await async_client.post("/api/v1/templates", json=payload, headers=auth_headers)
+    assert create_res.status_code == 201
+    tmpl = create_res.json()
+    assert tmpl["name"] == "BGP Peer Provisioning"
+    tmpl_id = tmpl["id"]
+
+    # Step 2: List templates
+    list_res = await async_client.get("/api/v1/templates", headers=auth_headers)
+    assert list_res.status_code == 200
+    assert any(t["id"] == tmpl_id for t in list_res.json())
+
+    # Step 3: Test live template preview endpoint
+    preview_res = await async_client.post(
+        "/api/v1/templates/preview",
+        json={
+            "template_content": "hostname {{ new_hostname }}\n",
+            "variables": {"new_hostname": "sw-access-floor2"},
+        },
+        headers=auth_headers,
+    )
+    assert preview_res.status_code == 200
+    assert "hostname sw-access-floor2" in preview_res.json()["rendered_config"]
+
+
+@pytest.mark.asyncio
+async def test_submit_config_job(
+    async_client: AsyncClient,
+    test_async_session: AsyncSession,
+    auth_headers: dict,
+):
+    # Seed a test device
+    dev = Device(
+        hostname="sw-edge-01",
+        ip_address="10.20.30.40",
+        vendor="cisco_ios",
+        status="active",
+    )
+    test_async_session.add(dev)
+    await test_async_session.flush()
+
+    job_payload = {
+        "raw_commands": "ntp server 192.168.1.50\nlogging host 192.168.1.60\n",
+        "device_ids": [dev.id],
+    }
+
+    with patch("app.tasks.config_tasks.execute_config_job_task.delay") as mock_delay:
+        mock_delay.return_value.id = "mock-task-id-123"
+
+        response = await async_client.post("/api/v1/config-jobs", json=job_payload, headers=auth_headers)
+        assert response.status_code == 202
+        job_data = response.json()
+        assert job_data["status"] == "pending"
+        assert job_data["total_devices"] == 1
+        assert "job_id" in job_data
+        mock_delay.assert_called_once()
