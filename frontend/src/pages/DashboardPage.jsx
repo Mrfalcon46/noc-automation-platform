@@ -156,7 +156,7 @@ export const DashboardPage = () => {
                         <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>{a.device?.hostname || 'Unknown Host'}</div>
                       </td>
                       <td style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
-                        {new Date(a.created_at).toLocaleTimeString()}
+                        {new Date(a.first_triggered_at || a.created_at || Date.now()).toLocaleTimeString()}
                       </td>
                       <td>
                         {a.status !== 'acknowledged' && (

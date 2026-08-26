@@ -109,10 +109,10 @@ export const DevicesPage = () => {
                     <span className="badge badge-info">{d.vendor}</span>
                   </td>
                   <td>
-                    <div>{d.model || 'Generic Switch'}</div>
+                    <div>{d.hardware || d.model || 'Generic Switch'}</div>
                     <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>{d.os_version || 'N/A'}</div>
                   </td>
-                  <td>{d.site || 'Global DC'}</td>
+                  <td>{d.location || d.site || 'Global DC'}</td>
                   <td>
                     <button
                       className="btn btn-secondary"

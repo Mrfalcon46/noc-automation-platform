@@ -183,8 +183,8 @@ export const ConfigWizardPage = () => {
                       <td>
                         <span className="badge badge-info">{d.vendor}</span>
                       </td>
-                      <td>{d.model || 'Switch'}</td>
-                      <td>{d.site || 'Global DC'}</td>
+                      <td>{d.hardware || d.model || 'Switch'}</td>
+                      <td>{d.location || d.site || 'Global DC'}</td>
                     </tr>
                   ))
                 )}

@@ -10,7 +10,7 @@ export const AlertBadge = ({ severity }) => {
     badgeClass = 'badge-critical';
   } else if (sev === 'warning' || sev === 'p2') {
     badgeClass = 'badge-warning';
-  } else if (sev === 'ok' || sev === 'online' || sev === 'resolved') {
+  } else if (sev === 'ok' || sev === 'online' || sev === 'resolved' || sev === 'active') {
     badgeClass = 'badge-ok';
   }
 

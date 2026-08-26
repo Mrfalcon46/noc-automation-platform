@@ -129,7 +129,7 @@ export const AlertsPage = () => {
                     </span>
                   </td>
                   <td style={{ fontSize: '0.8rem', color: '#9ca3af' }}>
-                    {new Date(a.created_at).toLocaleString()}
+                    {new Date(a.first_triggered_at || a.created_at || Date.now()).toLocaleString()}
                   </td>
                   <td>
                     {a.status !== 'acknowledged' && (
