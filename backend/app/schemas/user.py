@@ -16,7 +16,7 @@ from app.models.user import UserRole
 class UserRegisterRequest(BaseModel):
     """Registration payload — role is intentionally not accepted (C-3)."""
 
-    email: EmailStr = Field(..., max_length=255)
+    email: str = Field(..., max_length=255)
     password: str = Field(..., min_length=8, max_length=72)  # bcrypt 72-byte limit
     full_name: str = Field("", max_length=255)
 
@@ -34,7 +34,7 @@ class UserRegisterRequest(BaseModel):
 class UserLoginRequest(BaseModel):
     """Login payload."""
 
-    email: EmailStr = Field(..., max_length=255)
+    email: str = Field(..., max_length=255)
     password: str
 
 
