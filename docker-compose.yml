@@ -52,6 +52,26 @@ services:
     networks:
       - noc-net
 
+  # ── Migration Init-Container (H-7) ────────────────────────────
+  # Runs `alembic upgrade head` ONCE before any API/worker boots,
+  # eliminating Alembic version-table lock collisions across replicas.
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: noc-migrate
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - noc-net
+
   # ── WhatsApp Gateway (Evolution API — Option 1 QR Pairing) ───
   whatsapp-gateway:
     image: atendai/evolution-api:v1.8.2
@@ -94,6 +114,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis-broker:
         condition: service_healthy
       redis-cache:
@@ -116,12 +138,16 @@ services:
       - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
+      - LIBRENMS_URL=${LIBRENMS_URL}
+      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
       - EVOLUTION_API_URL=http://whatsapp-gateway:8080
       - EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}
       - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis-broker:
         condition: service_healthy
     networks:
@@ -142,9 +168,13 @@ services:
       - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
+      - LIBRENMS_URL=${LIBRENMS_URL}
+      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis-broker:
         condition: service_healthy
       redis-cache:
@@ -162,11 +192,17 @@ services:
     command: ["celery", "-A", "app.celery_app.celery", "beat", "-l", "info"]
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
+      - SECRET_KEY=${SECRET_KEY}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
+      - LIBRENMS_URL=${LIBRENMS_URL}
+      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis-broker:
         condition: service_healthy
     networks:

@@ -12,6 +12,14 @@ if not exist .env (
     echo [!] Generated default .env file. Please review your secrets.
 )
 
+:: Ensure strong SECRET_KEY / ENCRYPTION_KEY (C-2)
+echo [*] Ensuring strong secrets in .env...
+if exist backend\.venv\Scripts\python.exe (
+    backend\.venv\Scripts\python.exe scripts\generate_secrets.py
+) else (
+    python scripts\generate_secrets.py 2>nul
+)
+
 :: Check Docker
 docker --version >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (

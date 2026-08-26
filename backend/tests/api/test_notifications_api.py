@@ -10,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket, TicketAssignment
 
+# Shared secret required by the hardened webhook (C-5). Matches the value set
+# in tests/conftest.py before app import.
+WEBHOOK_HEADERS = {"X-Webhook-Secret": "test-webhook-secret"}
+
 
 @pytest.mark.asyncio
 async def test_webhook_ack_action_updates_ticket(
@@ -52,7 +56,7 @@ async def test_webhook_ack_action_updates_ticket(
     }
 
     with patch("app.api.v1.notifications.EvolutionAPIClient.send_text", new_callable=AsyncMock) as mock_reply:
-        response = await async_client.post("/api/v1/notifications/webhook", json=webhook_payload)
+        response = await async_client.post("/api/v1/notifications/webhook", json=webhook_payload, headers=WEBHOOK_HEADERS)
         assert response.status_code == 200
         result = response.json()
         assert result["status"] == "success"
@@ -94,7 +98,7 @@ async def test_webhook_resolve_action(
     }
 
     with patch("app.api.v1.notifications.EvolutionAPIClient.send_text", new_callable=AsyncMock) as mock_reply:
-        response = await async_client.post("/api/v1/notifications/webhook", json=webhook_payload)
+        response = await async_client.post("/api/v1/notifications/webhook", json=webhook_payload, headers=WEBHOOK_HEADERS)
         assert response.status_code == 200
         result = response.json()
         assert result["status"] == "success"
@@ -150,7 +154,7 @@ async def test_webhook_implicit_engineer_ticket_lookup(
     }
 
     with patch("app.api.v1.notifications.EvolutionAPIClient.send_text", new_callable=AsyncMock) as mock_reply:
-        response = await async_client.post("/api/v1/notifications/webhook", json=webhook_payload)
+        response = await async_client.post("/api/v1/notifications/webhook", json=webhook_payload, headers=WEBHOOK_HEADERS)
         assert response.status_code == 200
         result = response.json()
         assert result["status"] == "success"
@@ -168,6 +172,7 @@ async def test_webhook_ignored_events(async_client: AsyncClient):
     response = await async_client.post(
         "/api/v1/notifications/webhook",
         json={"event": "contacts.update", "data": {}},
+        headers=WEBHOOK_HEADERS,
     )
     assert response.status_code == 200
     assert response.json()["status"] == "ignored"
@@ -182,6 +187,25 @@ async def test_webhook_ignored_events(async_client: AsyncClient):
                 "message": {"conversation": "Hello"},
             },
         },
+        headers=WEBHOOK_HEADERS,
     )
     assert response.status_code == 200
     assert response.json()["status"] == "ignored"
+
+
+@pytest.mark.asyncio
+async def test_webhook_rejects_missing_secret(async_client: AsyncClient):
+    """C-5: unauthenticated webhook calls must be rejected."""
+    response = await async_client.post(
+        "/api/v1/notifications/webhook",
+        json={"event": "messages.upsert", "data": {}},
+    )
+    assert response.status_code == 401
+
+    # Wrong secret also rejected
+    response = await async_client.post(
+        "/api/v1/notifications/webhook",
+        json={"event": "messages.upsert", "data": {}},
+        headers={"X-Webhook-Secret": "wrong-secret"},
+    )
+    assert response.status_code == 401

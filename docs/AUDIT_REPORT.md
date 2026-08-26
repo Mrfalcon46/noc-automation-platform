@@ -1,5 +1,15 @@
 # 📋 Comprehensive Master Plan Audit Report
 
+> ⚠️ **SUPERSEDED — READ THIS FIRST**
+> This document was written at *design time* and describes the target architecture
+> (TypeScript frontend, Vitest suite, CI pipeline, migration init-container,
+> SandboxedEnvironment, credentials API …). Several items did not match the
+> implemented code when it was audited on 2026-08-26.
+>
+> ➡️ **The authoritative, code-level audit is [`AUDIT_REPORT_LIVE.md`](./AUDIT_REPORT_LIVE.md)**,
+> which lists every confirmed finding **and** its remediation status. All critical
+> findings from that audit have since been fixed (see its "Remediation Applied" section).
+
 **Platform:** Enterprise Network Operations Center (NOC) Automation Platform  
 **Target Architecture:** FastAPI + React (TypeScript) + Celery (Dual Queue) + PostgreSQL 16 + Dual Redis + Evolution API WhatsApp Gateway + Netmiko/Nornir + Nginx Reverse Proxy  
 **Audit Scope:** Infrastructure, Database, Queue & Task Engine, Network Drivers & Hardware Safety, Alert Ingestion & Notifications, REST/WS APIs, Frontend & CI/CD Pipeline.

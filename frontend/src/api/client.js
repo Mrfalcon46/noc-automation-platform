@@ -51,7 +51,7 @@ export const authApi = {
 
 export const alertsApi = {
   list: (params) => api.get('/alerts', { params }),
-  summary: () => api.get('/alerts/summary'),
+  summary: () => api.get('/alerts/stats/summary'),
   acknowledge: (id, note) => api.post(`/alerts/${id}/ack`, { note }),
 };
 
@@ -65,7 +65,7 @@ export const devicesApi = {
 export const ticketsApi = {
   list: (params) => api.get('/tickets', { params }),
   get: (id) => api.get(`/tickets/${id}`),
-  update: (id, data) => api.patch(`/tickets/${id}`, data),
+  update: (id, data) => api.put(`/tickets/${id}`, data),
   assign: (id, engineerId) => api.post(`/tickets/${id}/assign`, { engineer_id: engineerId }),
   addComment: (id, comment, isInternal = false) =>
     api.post(`/tickets/${id}/comments`, { comment, is_internal: isInternal }),
@@ -87,7 +87,7 @@ export const configJobsApi = {
 export const engineersApi = {
   list: (params) => api.get('/engineers', { params }),
   create: (data) => api.post('/engineers', data),
-  toggleOnCall: (id, isOnCall) => api.patch(`/engineers/${id}`, { is_on_call: isOnCall }),
+  toggleOnCall: (id, isOnCall) => api.put(`/engineers/${id}`, { is_on_call: isOnCall }),
   importCsv: (formData) =>
     api.post('/engineers/import-csv', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },

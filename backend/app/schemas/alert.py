@@ -50,6 +50,6 @@ class AlertResponse(AlertBase):
     last_triggered_at: datetime
     acknowledged_at: datetime | None = None
     cleared_at: datetime | None = None
-    history: list[AlertHistoryResponse] | None = []
+    history: list[AlertHistoryResponse] | None = Field(default_factory=list)
 
     model_config = {"from_attributes": True}

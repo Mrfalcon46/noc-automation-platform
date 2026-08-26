@@ -36,7 +36,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 # ── JWT Tokens ───────────────────────────────────────────────────
-def create_access_token(subject: str, role: str) -> str:
+def create_access_token(subject: str, role: str, token_version: int = 0) -> str:
     """Create a short-lived JWT access token."""
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
@@ -46,11 +46,13 @@ def create_access_token(subject: str, role: str) -> str:
         "role": role,
         "exp": expire,
         "type": "access",
+        "iat": datetime.now(timezone.utc),
+        "ver": token_version,  # used for revocation (M-7)
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def create_refresh_token(subject: str) -> str:
+def create_refresh_token(subject: str, token_version: int = 0) -> str:
     """Create a long-lived JWT refresh token."""
     expire = datetime.now(timezone.utc) + timedelta(
         days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS
@@ -59,6 +61,8 @@ def create_refresh_token(subject: str) -> str:
         "sub": subject,
         "exp": expire,
         "type": "refresh",
+        "iat": datetime.now(timezone.utc),
+        "ver": token_version,
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 

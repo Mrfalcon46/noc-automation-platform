@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.APP_NAME,
     description="Network Operations Center Automation Platform",
-    version="1.0.0",
+    version="0.2.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",
@@ -61,15 +61,11 @@ app = FastAPI(
 )
 
 # ── Middleware ───────────────────────────────────────────────────
+# CORS is locked to an explicit allow-list (C-4) — NO wildcard regex,
+# because allow_credentials=True + wildcard origins is unsafe.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
-    allow_origin_regex=r"https?://.*",
+    allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

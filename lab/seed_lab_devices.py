@@ -37,8 +37,7 @@ def seed_lab_environment():
                 name="Lab SSH Admin",
                 username="admin",
                 encrypted_password=encrypt_value("noc_secure_pass_2026"),
-                encrypted_secret=encrypt_value("noc_secure_pass_2026"),
-                credential_type="ssh",
+                encrypted_enable_secret=encrypt_value("noc_secure_pass_2026"),
             )
             db.add(lab_cred)
             db.flush()

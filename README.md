@@ -80,8 +80,27 @@ start_noc.bat
 | **WhatsApp Gateway** | `http://<server-ip>:8080` | Evolution API Webhook & Pairing Portal |
 
 ### Default Credentials
-* **Email**: `admin@noc.local`
+* **Email**: `admin@noc.local` *(seeded demo account)*
 * **Password**: `admin123`
+
+> ⚠️ **Change this immediately in any shared or internet-facing deployment.**
+> The login form ships empty — credentials are never pre-filled.
+
+---
+
+## 🔒 Security Hardening (production checklist)
+
+| Control | Detail |
+|:---|:---|
+| **Required secrets** | `SECRET_KEY` + `ENCRYPTION_KEY` are validated at startup; weak/placeholder values abort boot. Launchers auto-generate strong keys into `.env` on first run (`scripts/generate_secrets.py`). |
+| **Sandboxed templating** | Config templates render inside `jinja2.sandbox.SandboxedEnvironment` — template injection / RCE payloads are blocked and covered by regression tests. |
+| **No self-service admin** | `/auth/register` always creates a `viewer`; role changes are an admin operation. |
+| **Webhook authentication** | Inbound WhatsApp webhooks require the `X-Webhook-Secret` header (set `WEBHOOK_SECRET`, falls back to the Evolution API key). |
+| **Login rate limiting** | Redis-backed throttle per IP+email (`LOGIN_RATE_LIMIT_PER_MINUTE`). |
+| **Locked CORS** | Explicit allow-list via `CORS_ORIGINS` — no wildcard origins with credentials. |
+| **Token revocation** | `POST /api/v1/auth/logout` bumps the user's `token_version`, instantly invalidating every issued JWT. |
+| **Encrypted credential vault** | Admin-only CRUD at `/api/v1/credentials`; secrets Fernet-encrypted at rest and never returned by the API. |
+| **Security headers** | Nginx adds CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy and Permissions-Policy. |
 
 ---
 
@@ -101,7 +120,13 @@ python lab/seed_lab_devices.py
 ## 🧪 Running Automated Tests
 
 ```bash
+# Backend — unit + API integration suite (43 tests)
 cd backend
 pytest tests/ -v --cov=app
+
+# Frontend — Vitest component smoke tests
+cd frontend
+npm test
+
+# Full pipeline (lint, tests, builds) runs on every PR via .github/workflows/ci.yml
 ```
-*(35/35 tests passing with 100% unit and API coverage).*

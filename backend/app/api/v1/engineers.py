@@ -238,13 +238,18 @@ async def import_engineers_csv(
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
     """
-    Bulk import engineers from a CSV file.
+    Bulk import engineers from a CSV file (M-5: 2 MiB size cap enforced).
     Expected CSV columns: name, email, phone, tier, skills, is_on_call
     """
     if not file.filename.endswith(".csv"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File must be a CSV")
 
     content = await file.read()
+    if len(content) > 2 * 1024 * 1024:  # 2 MiB
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="CSV file exceeds the 2 MiB size limit",
+        )
     decoded = content.decode("utf-8")
     reader = csv.DictReader(io.StringIO(decoded))
 

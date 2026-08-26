@@ -12,6 +12,14 @@ if [ ! -f .env ]; then
     echo "[!] Generated default .env file. Please review your secrets."
 fi
 
+# Ensure strong SECRET_KEY / ENCRYPTION_KEY (C-2)
+echo "[*] Ensuring strong secrets in .env..."
+if [ -x "backend/.venv/bin/python" ]; then
+    backend/.venv/bin/python scripts/generate_secrets.py || true
+else
+    python3 scripts/generate_secrets.py || true
+fi
+
 # Build and start Docker services
 echo "[*] Pulling and building Docker images..."
 docker compose up -d --build

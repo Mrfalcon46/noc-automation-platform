@@ -8,7 +8,7 @@ from app.cli.commands.tickets import tickets_group
 
 
 @click.group()
-@click.version_option(version="1.0.0", prog_name="noc")
+@click.version_option(version="0.2.0", prog_name="noc")
 def cli():
     """NOC Automation Platform CLI tool."""
     pass

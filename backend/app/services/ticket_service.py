@@ -12,6 +12,7 @@ Provides end-to-end management for NOC incident tickets:
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -31,7 +32,7 @@ class TicketService:
         self.assignment_engine = assignment_engine or EngineerAssignmentEngine()
 
     @staticmethod
-    def generate_ticket_number(db: Session) -> str:
+    def generate_ticket_number(db: Session, bump: int = 0) -> str:
         """Generate a sequential formatted ticket number (e.g. NOC-2026-0001)."""
         year = datetime.now(timezone.utc).year
         prefix = f"NOC-{year}-"
@@ -41,7 +42,7 @@ class TicketService:
             select(func.count(Ticket.id)).where(Ticket.ticket_number.like(f"{prefix}%"))
         ) or 0
 
-        sequence = count + 1
+        sequence = count + 1 + bump
         return f"{prefix}{sequence:04d}"
 
     def create_ticket_from_alert(self, db: Session, alert: Alert) -> Ticket:
@@ -75,20 +76,34 @@ class TicketService:
         engineer, reason = self.assignment_engine.find_assignee(db, alert=alert, device=device)
         initial_status = "assigned" if engineer else "open"
 
-        ticket = Ticket(
-            ticket_number=ticket_number,
-            title=f"[{alert.severity.upper()}] {alert.rule_name} on {device.hostname if device else 'Network'}",
-            description=alert.message or f"Triggered by alert rule {alert.rule_name}",
-            priority=priority,
-            status=initial_status,
-            notification_status="pending",
-            alert_id=alert.id,
-            device_id=alert.device_id,
-            created_at=now,
-            updated_at=now,
-        )
-        db.add(ticket)
-        db.flush()  # Generate ticket.id
+        # Allocate a unique number with retry (M-3): ticket_number is UNIQUE in the DB
+        ticket: Ticket | None = None
+        last_error: Exception | None = None
+        for attempt in range(5):
+            ticket_number = self.generate_ticket_number(db, bump=attempt)
+            ticket = Ticket(
+                ticket_number=ticket_number,
+                title=f"[{alert.severity.upper()}] {alert.rule_name} on {device.hostname if device else 'Network'}",
+                description=alert.message or f"Triggered by alert rule {alert.rule_name}",
+                priority=priority,
+                status=initial_status,
+                notification_status="pending",
+                alert_id=alert.id,
+                device_id=alert.device_id,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(ticket)
+            try:
+                db.flush()  # Generate ticket.id
+                break
+            except IntegrityError as exc:
+                last_error = exc
+                db.rollback()
+                ticket = None
+
+        if ticket is None:
+            raise RuntimeError(f"Unable to allocate a unique ticket number: {last_error}")
 
         # Record assignment if assigned
         if engineer:

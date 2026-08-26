@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -39,29 +40,40 @@ async def get_ticket_summary(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """Aggregate ticket counts by status and priority for the dashboard."""
-    total_count = await db.scalar(select(func.count(Ticket.id)))
-    open_count = await db.scalar(select(func.count(Ticket.id)).where(Ticket.status == "open"))
-    assigned_count = await db.scalar(select(func.count(Ticket.id)).where(Ticket.status == "assigned"))
-    in_progress_count = await db.scalar(select(func.count(Ticket.id)).where(Ticket.status == "in_progress"))
-    resolved_count = await db.scalar(select(func.count(Ticket.id)).where(Ticket.status == "resolved"))
-    closed_count = await db.scalar(select(func.count(Ticket.id)).where(Ticket.status == "closed"))
-
-    p1_active = await db.scalar(
-        select(func.count(Ticket.id)).where(
-            Ticket.priority == "P1",
-            Ticket.status.in_(["open", "assigned", "in_progress"]),
+    """Aggregate ticket counts by status and priority for the dashboard (M-13: single query)."""
+    row = (
+        await db.execute(
+            select(
+                func.count(Ticket.id).label("total"),
+                func.sum(case((Ticket.status == "open", 1), else_=0)).label("open"),
+                func.sum(case((Ticket.status == "assigned", 1), else_=0)).label("assigned"),
+                func.sum(case((Ticket.status == "in_progress", 1), else_=0)).label("in_progress"),
+                func.sum(case((Ticket.status == "resolved", 1), else_=0)).label("resolved"),
+                func.sum(case((Ticket.status == "closed", 1), else_=0)).label("closed"),
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                Ticket.priority == "P1",
+                                Ticket.status.in_(["open", "assigned", "in_progress"]),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ).label("p1_active"),
+            )
         )
-    )
+    ).one()
 
     return {
-        "total": total_count or 0,
-        "open": open_count or 0,
-        "assigned": assigned_count or 0,
-        "in_progress": in_progress_count or 0,
-        "resolved": resolved_count or 0,
-        "closed": closed_count or 0,
-        "p1_active": p1_active or 0,
+        "total": row.total or 0,
+        "open": row.open or 0,
+        "assigned": row.assigned or 0,
+        "in_progress": row.in_progress or 0,
+        "resolved": row.resolved or 0,
+        "closed": row.closed or 0,
+        "p1_active": row.p1_active or 0,
     }
 
 
@@ -106,53 +118,70 @@ async def create_ticket(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """Create a new ticket manually."""
-    # Generate sequential ticket number
+    """Create a new ticket manually (M-3: retries on ticket-number race)."""
     year = datetime.now(timezone.utc).year
     prefix = f"NOC-{year}-"
-    count = await db.scalar(
-        select(func.count(Ticket.id)).where(Ticket.ticket_number.like(f"{prefix}%"))
-    ) or 0
-    ticket_number = f"{prefix}{count + 1:04d}"
-
     now = datetime.now(timezone.utc)
     initial_status = "assigned" if payload.engineer_id else "open"
 
-    ticket = Ticket(
-        ticket_number=ticket_number,
-        title=payload.title,
-        description=payload.description,
-        priority=payload.priority,
-        status=initial_status,
-        notification_status="pending",
-        device_id=payload.device_id,
-        alert_id=payload.alert_id,
-        created_by_id=current_user.id,
-        created_at=now,
-        updated_at=now,
-    )
-    db.add(ticket)
-    await db.flush()
+    last_error: Exception | None = None
+    ticket: Ticket | None = None
+
+    # ticket_number is UNIQUE in the DB — retry on constraint violation
+    for attempt in range(5):
+        count = await db.scalar(
+            select(func.count(Ticket.id)).where(Ticket.ticket_number.like(f"{prefix}%"))
+        ) or 0
+        ticket_number = f"{prefix}{count + 1 + attempt:04d}"
+
+        ticket = Ticket(
+            ticket_number=ticket_number,
+            title=payload.title,
+            description=payload.description,
+            priority=payload.priority,
+            status=initial_status,
+            notification_status="pending",
+            device_id=payload.device_id,
+            alert_id=payload.alert_id,
+            created_by_id=current_user.id,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(ticket)
+        try:
+            await db.flush()  # populates ticket.id
+            break
+        except IntegrityError as exc:
+            last_error = exc
+            await db.rollback()
+            ticket = None
+
+    if ticket is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Could not allocate a unique ticket number: {last_error}",
+        )
 
     if payload.engineer_id:
-        assignment = TicketAssignment(
-            ticket_id=ticket.id,
-            engineer_id=payload.engineer_id,
-            assigned_by_id=current_user.id,
-            assignment_reason="Manual Creation Dispatch",
-            assigned_at=now,
+        db.add(
+            TicketAssignment(
+                ticket_id=ticket.id,
+                engineer_id=payload.engineer_id,
+                assigned_by_id=current_user.id,
+                assignment_reason="Manual Creation Dispatch",
+                assigned_at=now,
+            )
         )
-        db.add(assignment)
 
-    # Initial creation comment
-    comment = TicketComment(
-        ticket_id=ticket.id,
-        author_id=current_user.id,
-        comment=f"Ticket created by {current_user.full_name or current_user.email}",
-        is_internal=False,
-        created_at=now,
+    db.add(
+        TicketComment(
+            ticket_id=ticket.id,
+            author_id=current_user.id,
+            comment=f"Ticket created by {current_user.full_name or current_user.email}",
+            is_internal=False,
+            created_at=now,
+        )
     )
-    db.add(comment)
     await db.flush()
 
     reloaded = await db.execute(
@@ -194,9 +223,9 @@ async def update_ticket(
     ticket_id: int,
     payload: TicketUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
 ):
-    """Update ticket status, priority, or metadata."""
+    """Update ticket status, priority, or metadata (M-4: RBAC enforced)."""
     query = select(Ticket).where(Ticket.id == ticket_id)
     result = await db.execute(query)
     ticket = result.scalar_one_or_none()
@@ -245,9 +274,9 @@ async def add_ticket_comment(
     ticket_id: int,
     payload: TicketCommentCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
 ):
-    """Add a comment or work note to a ticket."""
+    """Add a comment or work note to a ticket (M-4: RBAC enforced)."""
     ticket = await db.scalar(select(Ticket).where(Ticket.id == ticket_id))
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")

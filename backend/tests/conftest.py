@@ -1,18 +1,33 @@
 """
 Pytest configuration and global fixtures.
+
+Important (C-2): the hardened Settings validator requires real SECRET_KEY /
+ENCRYPTION_KEY, so this module sets dedicated test values BEFORE any `app.*`
+module is imported. `get_settings()` is lru-cached on first import, therefore
+the env must be set here at the very top.
 """
 
+import os
+
+os.environ["SECRET_KEY"] = "test-secret-key-0123456789abcdef0123456789abcdef"
+os.environ["ENCRYPTION_KEY"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="  # valid 32-byte Fernet key
+os.environ.setdefault("WEBHOOK_SECRET", "test-webhook-secret")
+
 import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
 from app.api.deps import get_current_user, get_db
 from app.core.database import Base
 from app.core.security import create_access_token
 from app.main import app
 from app.models.user import User, UserRole
-from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # SQLite in-memory engine for async tests
 TEST_ASYNC_DB_URL = "sqlite+aiosqlite:///:memory:"
+
+# Header used by authenticated webhook tests (C-5)
+WEBHOOK_TEST_HEADERS = {"X-Webhook-Secret": os.environ["WEBHOOK_SECRET"]}
 
 
 @pytest.fixture(scope="function")

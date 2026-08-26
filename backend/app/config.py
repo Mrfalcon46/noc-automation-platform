@@ -1,11 +1,29 @@
 """
 Centralized application configuration using Pydantic Settings.
 All environment variables are validated and typed at startup.
+
+Production-hardening (C-2 / M-1):
+  - SECRET_KEY and ENCRYPTION_KEY are REQUIRED and validated at startup.
+    The application fails fast with a clear message instead of silently
+    using an insecure default.
 """
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Values that must never be accepted as real secrets.
+# The old shipped defaults are listed here so deployments that still rely on
+# them fail fast instead of running with forged-able JWT / decrypt-able vaults.
+_INSECURE_SECRETS = {
+    "",
+    "change-me",
+    "change-me-to-a-random-string-at-least-32-chars-long",
+    "default_insecure_development_secret_key_min_32_chars_long",
+    "jXL2rNMutTppQNsWCDBzDlrraJ0egugtRM81623S1Bc=",
+    "change-me-generate-with-fernet",
+}
 
 
 class Settings(BaseSettings):
@@ -21,8 +39,22 @@ class Settings(BaseSettings):
     # ── Application ──────────────────────────────────────────────
     APP_NAME: str = "NOC Automation Platform"
     DEBUG: bool = False
-    SECRET_KEY: str = "default_insecure_development_secret_key_min_32_chars_long"
-    ENCRYPTION_KEY: str = "jXL2rNMutTppQNsWCDBzDlrraJ0egugtRM81623S1Bc="
+    SECRET_KEY: str = ""  # REQUIRED: >= 32 chars, e.g. `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+    ENCRYPTION_KEY: str = ""  # REQUIRED: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+
+    # ── CORS (comma-separated list of allowed origins) ───────────
+    CORS_ORIGINS: str = (
+        "http://localhost:3000,"
+        "http://127.0.0.1:3000,"
+        "http://localhost:5173,"
+        "http://127.0.0.1:5173"
+    )
+
+    # ── WhatsApp webhook shared secret (C-5) ─────────────────────
+    WEBHOOK_SECRET: str = ""  # REQUIRED in production: shared with Evolution API sender
+
+    # ── Login brute-force protection (C-6) ────────────────────────
+    LOGIN_RATE_LIMIT_PER_MINUTE: int = 10
 
     # ── Database (Async — FastAPI) ───────────────────────────────
     DATABASE_ASYNC_URL: str = "postgresql+asyncpg://noc_admin:noc_secure_pass_2026@db:5432/noc_platform"
@@ -67,8 +99,29 @@ class Settings(BaseSettings):
     CELERY_VISIBILITY_TIMEOUT: int = 21600  # 6 hours
     DEVICE_LOCK_TTL_SECONDS: int = 3600     # 1 hour per-device lock
 
+    @model_validator(mode="after")
+    def _validate_production_secrets(self) -> "Settings":
+        """Fail fast when insecure/placeholder secrets are used (C-2)."""
+        if self.SECRET_KEY in _INSECURE_SECRETS or len(self.SECRET_KEY) < 32:
+            raise ValueError(
+                "SECRET_KEY must be set to a strong random value (>= 32 chars) via environment. "
+                'Generate with: python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
+        if self.ENCRYPTION_KEY in _INSECURE_SECRETS:
+            raise ValueError(
+                "ENCRYPTION_KEY must be a valid Fernet key via environment. Generate with: "
+                'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
+            )
+        return self
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Parsed CORS allowed origins."""
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
 
 @lru_cache
 def get_settings() -> Settings:
     """Cached settings singleton — loaded once at startup."""
     return Settings()
+

@@ -8,16 +8,18 @@ WhatsApp Notifications & Evolution API Inbound Webhook Endpoints.
 """
 
 import re
+import secrets as crypto_secrets
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
+from app.config import get_settings
 from app.core.logging import get_logger
 from app.models.alert import AlertHistory
 from app.models.engineer import Engineer
@@ -33,6 +35,29 @@ router = APIRouter()
 class TestNotificationRequest(BaseModel):
     phone: str
     message: str
+
+
+async def verify_webhook_secret(
+    x_webhook_secret: Annotated[str, Header()] = "",
+) -> None:
+    """
+    Authenticate inbound Evolution API webhooks (C-5).
+
+    The gateway must include the configured shared secret in the
+    `X-Webhook-Secret` header. Constant-time comparison prevents timing attacks.
+    """
+    settings = get_settings()
+    expected = settings.WEBHOOK_SECRET or settings.WHATSAPP_GATEWAY_KEY
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Webhook secret is not configured on the server",
+        )
+    if not crypto_secrets.compare_digest(x_webhook_secret, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing webhook secret",
+        )
 
 
 # ── Status & QR Code Pairing ─────────────────────────────────────
@@ -74,7 +99,7 @@ async def send_test_notification(
 
 
 # ── Inbound Webhook Receiver ─────────────────────────────────────
-@router.post("/webhook", status_code=status.HTTP_200_OK)
+@router.post("/webhook", status_code=status.HTTP_200_OK, dependencies=[Depends(verify_webhook_secret)])
 async def process_whatsapp_webhook(
     payload: dict[str, Any],
     db: Annotated[AsyncSession, Depends(get_db)],

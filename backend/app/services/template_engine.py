@@ -12,6 +12,7 @@ import difflib
 from typing import Any
 
 import jinja2
+from jinja2 import sandbox as jinja2_sandbox
 
 from app.core.logging import get_logger
 
@@ -91,10 +92,16 @@ service timestamps debug datetime msec
 
 
 class TemplateEngine:
-    """Jinja2 rendering engine for network device configuration automation."""
+    """Jinja2 rendering engine for network device configuration automation.
+
+    Security (C-1): uses ``jinja2.sandbox.SandboxedEnvironment`` which blocks
+    access to private/dunder attributes (``__class__``, ``__globals__``,
+    ``__subclasses__`` ...), preventing Server-Side Template Injection / RCE.
+    ``range``/``cycler`` introspection payloads therefore raise instead of execute.
+    """
 
     def __init__(self):
-        self.env = jinja2.Environment(
+        self.env = jinja2_sandbox.SandboxedEnvironment(
             undefined=jinja2.StrictUndefined,
             trim_blocks=True,
             lstrip_blocks=True,

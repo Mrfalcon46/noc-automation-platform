@@ -24,7 +24,11 @@ export const DashboardPage = () => {
         engineersApi.list().catch(() => ({ data: { items: [] } })),
       ]);
 
-      setSummary(sumRes.data || { critical: 0, warning: 0, ok: 0 });
+      setSummary({
+        critical: sumRes.data?.critical_active ?? 0,
+        warning: sumRes.data?.warning_active ?? 0,
+        ok: sumRes.data?.cleared ?? 0,
+      });
       setAlerts(Array.isArray(alertsRes.data) ? alertsRes.data : (alertsRes.data?.items || []));
       setTickets(Array.isArray(ticketsRes.data) ? ticketsRes.data : (ticketsRes.data?.items || []));
       const rawDevices = Array.isArray(devRes.data) ? devRes.data : (devRes.data?.items || []);

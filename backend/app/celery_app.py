@@ -50,6 +50,19 @@ celery_app.conf.update(
     result_backend=settings.CACHE_REDIS_URL,
     result_expires=3600,  # Results expire after 1 hour
 
+    # Periodic schedule (F-3): drives the LibreNMS ingestion loop.
+    # Without this, Celery Beat ships no tasks and alert/device sync never runs.
+    beat_schedule={
+        "poll-librenms-alerts": {
+            "task": "app.tasks.alert_tasks.poll_alerts",
+            "schedule": settings.ALERT_POLL_INTERVAL_SECONDS,
+        },
+        "sync-librenms-devices": {
+            "task": "app.tasks.device_tasks.sync_devices",
+            "schedule": settings.DEVICE_SYNC_INTERVAL_SECONDS,
+        },
+    },
+
     # Worker settings
     worker_prefetch_multiplier=1,  # Fair scheduling with acks_late
     worker_max_tasks_per_child=100,  # Restart child after 100 tasks (memory safety)

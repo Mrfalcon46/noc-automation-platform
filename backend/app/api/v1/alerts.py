@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -32,29 +32,36 @@ async def get_alert_summary(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """Aggregate alert counts by severity and status for the dashboard."""
-    active_count = await db.scalar(
-        select(func.count(Alert.id)).where(Alert.status == "active")
-    )
-    critical_count = await db.scalar(
-        select(func.count(Alert.id)).where(Alert.status == "active", Alert.severity == "critical")
-    )
-    warning_count = await db.scalar(
-        select(func.count(Alert.id)).where(Alert.status == "active", Alert.severity == "warning")
-    )
-    ack_count = await db.scalar(
-        select(func.count(Alert.id)).where(Alert.status == "acknowledged")
-    )
-    cleared_count = await db.scalar(
-        select(func.count(Alert.id)).where(Alert.status == "cleared")
-    )
+    """Aggregate alert counts by severity and status for the dashboard (M-13: single query)."""
+    row = (
+        await db.execute(
+            select(
+                func.count(Alert.id).label("all_count"),
+                func.sum(case((Alert.status == "active", 1), else_=0)).label("active_total"),
+                func.sum(
+                    case(
+                        (and_(Alert.status == "active", Alert.severity == "critical"), 1),
+                        else_=0,
+                    )
+                ).label("critical_active"),
+                func.sum(
+                    case(
+                        (and_(Alert.status == "active", Alert.severity == "warning"), 1),
+                        else_=0,
+                    )
+                ).label("warning_active"),
+                func.sum(case((Alert.status == "acknowledged", 1), else_=0)).label("acknowledged"),
+                func.sum(case((Alert.status == "cleared", 1), else_=0)).label("cleared"),
+            )
+        )
+    ).one()
 
     return {
-        "active_total": active_count or 0,
-        "critical_active": critical_count or 0,
-        "warning_active": warning_count or 0,
-        "acknowledged": ack_count or 0,
-        "cleared": cleared_count or 0,
+        "active_total": row.active_total or 0,
+        "critical_active": row.critical_active or 0,
+        "warning_active": row.warning_active or 0,
+        "acknowledged": row.acknowledged or 0,
+        "cleared": row.cleared or 0,
     }
 
 
@@ -140,12 +147,13 @@ async def acknowledge_alert(
     db.add(history_entry)
     await db.flush()
 
-    # Forward ACK to LibreNMS
-    try:
-        client = LibreNMSClient()
-        await client.acknowledge_alert(alert.librenms_alert_id, message=comment)
-    except Exception:
-        pass  # Non-fatal if LibreNMS is offline or mocked
+    # Forward ACK to LibreNMS (M-9: guard for missing librenms_alert_id)
+    if alert.librenms_alert_id:
+        try:
+            client = LibreNMSClient()
+            await client.acknowledge_alert(alert.librenms_alert_id, message=comment)
+        except Exception:
+            pass  # Non-fatal if LibreNMS is offline or mocked
 
     # Reload alert with relationships eager loaded for response serialization
     reloaded = await db.execute(

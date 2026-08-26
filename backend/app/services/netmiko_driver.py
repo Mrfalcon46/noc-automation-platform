@@ -78,9 +78,11 @@ class NetmikoDriver:
                     password = decrypt_value(credential.encrypted_password)
                 except Exception as exc:
                     logger.error(f"Failed to decrypt password for credential {credential.name}: {exc}")
-            if credential.encrypted_secret:
+            # Model column is `encrypted_enable_secret` (F-2)
+            enable_secret = getattr(credential, "encrypted_enable_secret", None)
+            if enable_secret:
                 try:
-                    secret = decrypt_value(credential.encrypted_secret)
+                    secret = decrypt_value(enable_secret)
                 except Exception as exc:
                     logger.error(f"Failed to decrypt enable secret for credential {credential.name}: {exc}")
 
@@ -143,8 +145,9 @@ class NetmikoDriver:
           3. Command batch execution via Netmiko send_config_set()
           4. Execution duration and output logging
         """
-        lock_token = f"job-{int(time.time())}"
-        locked = sync_acquire_device_lock(device.id, timeout=300, lock_token=lock_token)
+        lock_token = f"job-{int(time.time())}-{device.id}"
+        # Signature is (device_id, job_id) — positional to avoid kwarg drift (F-1)
+        locked = sync_acquire_device_lock(device.id, lock_token)
 
         if not locked:
             msg = f"Device {device.hostname} (ID {device.id}) is locked by another active operation. Aborting."
@@ -257,4 +260,4 @@ class NetmikoDriver:
                 "error": error_msg,
             }
         finally:
-            sync_release_device_lock(device.id, lock_token=lock_token)
+            sync_release_device_lock(device.id, lock_token)

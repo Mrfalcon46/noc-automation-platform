@@ -32,7 +32,7 @@ class ConfigTemplatePreviewRequest(BaseModel):
     template_id: int | None = None
     content: str | None = None
     template_content: str | None = None
-    variables: dict = {}
+    variables: dict = Field(default_factory=dict)
 
 
 class ConfigTemplatePreviewResponse(BaseModel):
@@ -83,7 +83,7 @@ class ConfigJobCreate(BaseModel):
     template_id: int | None = None
     raw_commands: str | None = None
     device_ids: list[int] = Field(..., min_length=1)
-    variables: dict | None = {}
+    variables: dict | None = Field(default_factory=dict)
 
 
 class ConfigJobResponse(BaseModel):
@@ -100,6 +100,6 @@ class ConfigJobResponse(BaseModel):
     created_at: datetime
     started_at: datetime | None = None
     completed_at: datetime | None = None
-    results: list[ConfigResultResponse] | None = []
+    results: list[ConfigResultResponse] | None = Field(default_factory=list)
 
     model_config = {"from_attributes": True}

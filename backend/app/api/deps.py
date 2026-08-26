@@ -65,6 +65,11 @@ async def get_current_user(
     if user is None or not user.is_active:
         raise credentials_exception
 
+    # Token revocation check (M-7): reject tokens issued before the last logout
+    token_version = payload.get("ver", 0)
+    if token_version != user.token_version:
+        raise credentials_exception
+
     return user
 
 

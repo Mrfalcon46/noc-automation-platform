@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from app.api.v1.alerts import router as alerts_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.config_jobs import router as config_jobs_router
+from app.api.v1.credentials import router as credentials_router
 from app.api.v1.devices import router as devices_router
 from app.api.v1.engineers import router as engineers_router
 from app.api.v1.health import router as health_router
@@ -33,6 +34,9 @@ api_v1_router.include_router(engineers_router, prefix="/engineers", tags=["Engin
 # ── Switch Config Automation & Templates (Module 5) ──────────────
 api_v1_router.include_router(templates_router, prefix="/templates", tags=["Templates"])
 api_v1_router.include_router(config_jobs_router, prefix="/config-jobs", tags=["Config Jobs"])
+
+# ── Encrypted Credential Vault (Admin only — H-5) ────────────────
+api_v1_router.include_router(credentials_router, prefix="/credentials", tags=["Credentials"])
 
 # ── WhatsApp Notifications & Webhooks (Module 6) ─────────────────
 api_v1_router.include_router(notifications_router, prefix="/notifications", tags=["Notifications"])

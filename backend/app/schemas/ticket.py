@@ -76,7 +76,7 @@ class TicketResponse(TicketBase):
     updated_at: datetime
     resolved_at: datetime | None = None
     closed_at: datetime | None = None
-    comments: list[TicketCommentResponse] | None = []
-    assignments: list[TicketAssignmentResponse] | None = []
+    comments: list[TicketCommentResponse] | None = Field(default_factory=list)
+    assignments: list[TicketAssignmentResponse] | None = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
