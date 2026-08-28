@@ -72,7 +72,7 @@ services:
 
   # ── WhatsApp Gateway (Evolution API — Option 1 QR Pairing) ───
   whatsapp-gateway:
-    image: evolutionapi/evolution-api:v1.8.2
+    image: evoapicloud/evolution-api:latest
     container_name: noc-whatsapp-gateway
     restart: unless-stopped
     environment:
