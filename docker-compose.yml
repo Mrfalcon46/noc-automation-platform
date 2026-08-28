@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # ── PostgreSQL Database (Contract C1) ─────────────────────────
   db:
@@ -74,7 +72,7 @@ services:
 
   # ── WhatsApp Gateway (Evolution API — Option 1 QR Pairing) ───
   whatsapp-gateway:
-    image: atendai/evolution-api:v1.8.2
+    image: evolutionapi/evolution-api:v1.8.2
     container_name: noc-whatsapp-gateway
     restart: unless-stopped
     environment:
