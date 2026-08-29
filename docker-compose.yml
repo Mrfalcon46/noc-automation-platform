@@ -83,6 +83,7 @@ services:
     volumes:
       - evolution_instances:/evolution/instances
     networks:
+      - frontend-net
       - backend-internal-net
 
   # ── FastAPI Backend API Server ────────────────────────────────

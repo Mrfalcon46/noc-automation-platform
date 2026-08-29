@@ -253,6 +253,11 @@ export const SettingsPage = () => {
                 {statusData.state}
               </span>
             </div>
+            {statusData.error && (
+              <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '6px', color: '#fca5a5', fontSize: '0.75rem', wordBreak: 'break-word' }}>
+                <strong>Gateway Error:</strong> {statusData.error}
+              </div>
+            )}
           </div>
 
           <button
