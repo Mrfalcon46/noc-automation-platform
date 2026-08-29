@@ -83,6 +83,7 @@ services:
       AUTHENTICATION_API_KEY: "${WHATSAPP_GATEWAY_KEY:?Error: WHATSAPP_GATEWAY_KEY is required}"
       DATABASE_ENABLED: "true"
       DATABASE_PROVIDER: postgresql
+      DATABASE_URL: "postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}?schema=evolution"
       DATABASE_CONNECTION_URI: "postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}?schema=evolution"
       DATABASE_CONNECTION_CLIENT_NAME: "noc_whatsapp"
       DATABASE_SAVE_DATA_INSTANCE: "true"
