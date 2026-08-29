@@ -90,6 +90,9 @@ services:
       DATABASE_SAVE_MESSAGE_UPDATE: "false"
       DATABASE_SAVE_DATA_CONTACTS: "false"
       DATABASE_SAVE_DATA_CHATS: "false"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: "redis://redis-cache:6379/1"
+      CACHE_REDIS_PREFIX_KEY: "evolution"
       LOG_LEVEL: "ERROR,WARN"
       QRCODE_LIMIT: 30
       DEL_INSTANCE: "false"
@@ -100,6 +103,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      redis-cache:
+        condition: service_healthy
     networks:
       - frontend-net
       - backend-internal-net
