@@ -24,3 +24,18 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["app"]
 omit = ["app/cli/*", "tests/*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [
+    ".venv",
+    ".git",
+    "__pycache__",
+    "alembic",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
+

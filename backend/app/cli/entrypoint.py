@@ -11,7 +11,6 @@ from app.cli.commands.tickets import tickets_group
 @click.version_option(version="0.2.0", prog_name="noc")
 def cli():
     """NOC Automation Platform CLI tool."""
-    pass
 
 
 # Register subcommands

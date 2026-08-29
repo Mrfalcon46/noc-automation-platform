@@ -3,12 +3,12 @@ Integration tests for Evolution API inbound webhook and notification status endp
 """
 
 from unittest.mock import AsyncMock, patch
-import pytest
-from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
+import pytest
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket, TicketAssignment
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # Shared secret required by the hardened webhook (C-5). Matches the value set
 # in tests/conftest.py before app import.

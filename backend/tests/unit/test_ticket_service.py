@@ -3,15 +3,14 @@ Unit tests for TicketService lifecycle, numbering, and status transitions.
 """
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
-
 from app.core.database import Base
 from app.models.alert import Alert
 from app.models.device import Device
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket
 from app.services.ticket_service import TicketService
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
 
 
 @pytest.fixture

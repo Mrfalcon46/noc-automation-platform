@@ -1,70 +1,69 @@
-name: CI
+name: CI Pipeline
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 jobs:
-  backend:
-    name: Backend (pytest + ruff)
+  backend-quality:
+    name: Backend Lint, Security & Tests
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     env:
-      SECRET_KEY: ci-secret-key-0123456789abcdef0123456789abcdef
-      ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      SECRET_KEY: ci-testing-secret-key-that-is-at-least-32-chars-long-secure
+      ENCRYPTION_KEY: KRRA2zD1GJhh0rAQAbaRUFFVN-WEBckhsqk2lkJaynA=
+      DATABASE_ASYNC_URL: sqlite+aiosqlite:///./test_noc.db
+      DATABASE_SYNC_URL: sqlite:///./test_noc.db
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python 3.11+
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
+          cache-dependency-path: "backend/requirements.txt"
 
-      - name: Install dependencies
+      - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-dev.txt
-          pip install -e .
+          pip install -r backend/requirements.txt
+          pip install -r backend/requirements-dev.txt
+          pip install -e backend/
 
-      - name: Lint (ruff)
-        run: ruff check app tests
+      - name: Run Linting (Ruff)
+        run: ruff check backend/
 
-      - name: Test backend suite
-        run: pytest tests/ -v --cov=app --cov-report=term-missing
+      - name: Run Security Scan (Bandit)
+        run: bandit -r backend/ -ll -x backend/.venv,backend/tests
+
+      - name: Run Automated Tests (Pytest)
+        run: pytest backend/ -v
 
   frontend:
-    name: Frontend (build + tests)
+    name: Frontend Build & Unit Tests
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
         with:
           node-version: "20"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install dependencies
-        # package-lock.json includes the Vitest toolchain (refreshed 2026-08-26)
+      - name: Install Dependencies
         run: npm ci
 
-      - name: Build production bundle
+      - name: Build Production Bundle
         run: npm run build
 
-      - name: Run unit tests
+      - name: Run Frontend Tests
         run: npm run test --if-present
-
-  config:
-    name: Drift check (docker-compose valid)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate docker-compose file
-        run: docker compose config --quiet

@@ -77,14 +77,28 @@ start_noc.bat
 |:---|:---|:---|
 | **Web Console** | `http://<server-ip>` | React Dark Mode NOC Dashboard |
 | **API Documentation** | `http://<server-ip>/api/docs` | Interactive Swagger OpenAPI Docs |
-| **WhatsApp Gateway** | `http://<server-ip>:8080` | Evolution API Webhook & Pairing Portal |
+| **WhatsApp Gateway** | *Internal Only* | Isolated internal microservice paired securely via Web Console |
 
-### Default Credentials
-* **Email**: `admin@noc.local` *(seeded demo account)*
-* **Password**: `admin123`
+### 🔐 Secure First-Time Setup
+Default credentials are **not** shipped with the platform. To create your administrator account:
 
-> ⚠️ **Change this immediately in any shared or internet-facing deployment.**
-> The login form ships empty — credentials are never pre-filled.
+**Option 1: Interactive CLI Provisioning (Recommended)**
+```bash
+python backend/scripts/create_admin.py
+```
+Or with explicit parameters:
+```bash
+python backend/scripts/create_admin.py --email admin@yourdomain.com --password "YourStrongP@ssw0rd!"
+```
+
+**Option 2: Automatic Seed via Environment Variable**
+Set the administrator credentials in your `.env` file before launching:
+```bash
+INITIAL_ADMIN_EMAIL=admin@yourdomain.com
+INITIAL_ADMIN_PASSWORD="YourStrongP@ssw0rd!"
+```
+
+> 🔒 **Password Complexity Requirement**: Minimum 8 characters, at least one letter, and at least one digit. Passwords are hashed using bcrypt with auto-generated per-user salts.
 
 ---
 
@@ -128,5 +142,8 @@ pytest tests/ -v --cov=app
 cd frontend
 npm test
 
-# Full pipeline (lint, tests, builds) runs on every PR via .github/workflows/ci.yml
+# Full pipeline (lint, bandit security scan, tests, builds) runs on every PR via .github/workflows/ci.yml
 ```
+
+> 💡 **Test Expansion Note**: As you extend the platform with additional network vendor drivers, alert dispatchers, or custom business logic, automated unit and integration tests should be added to `backend/tests/` to maintain high test coverage and prevent regression.
+

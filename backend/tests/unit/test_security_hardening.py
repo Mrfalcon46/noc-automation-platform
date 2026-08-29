@@ -10,11 +10,11 @@ Regression tests for audit remediation:
 """
 
 import pytest
+from app.models.user import User
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.user import User
 
 # ── C-1: SSTI / RCE ──────────────────────────────────────────────
 def test_template_engine_blocks_ssti_rce():

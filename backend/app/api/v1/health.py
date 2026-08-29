@@ -6,7 +6,6 @@ Health Check Endpoints.
 """
 
 import redis.asyncio as aioredis
-
 from fastapi import APIRouter
 from sqlalchemy import text
 

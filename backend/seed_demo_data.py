@@ -2,18 +2,20 @@
 Initialize local SQLite database tables and seed demo data for instant UI verification.
 """
 
+import os
 from datetime import datetime, timezone
-from sqlalchemy import select, create_engine
-from app.core.database import Base, sync_engine, SessionLocal
-from app.core.security import hash_password
+
+from app.core.database import Base, SessionLocal, sync_engine
 from app.core.encryption import encrypt_value
-from app.models.user import User, UserRole
-from app.models.device import Device, DeviceGroup, Credential
-from app.models.engineer import Engineer
-from app.models.alert import Alert, AlertHistory
-from app.models.ticket import Ticket, TicketComment, TicketAssignment
+from app.core.security import hash_password
+from app.models.alert import Alert
 from app.models.config_job import ConfigTemplate
+from app.models.device import Credential, Device, DeviceGroup
+from app.models.engineer import Engineer
+from app.models.ticket import Ticket, TicketAssignment, TicketComment
+from app.models.user import User, UserRole
 from app.services.template_engine import DEFAULT_TEMPLATES
+from sqlalchemy import select
 
 
 def init_and_seed():
@@ -22,17 +24,22 @@ def init_and_seed():
 
     with SessionLocal() as db:
         # 1. Admin User
-        admin = db.scalar(select(User).where(User.email == "admin@noc.local"))
+        admin_email = os.environ.get("INITIAL_ADMIN_EMAIL", "admin@noc.local")
+        admin = db.scalar(select(User).where(User.email == admin_email))
         if not admin:
-            admin = User(
-                email="admin@noc.local",
-                full_name="NOC Administrator",
-                hashed_password=hash_password("admin123"),
-                role=UserRole.ADMIN,
-                is_active=True,
-            )
-            db.add(admin)
-            print("  + Created user: admin@noc.local / admin123")
+            initial_password = os.environ.get("INITIAL_ADMIN_PASSWORD")
+            if initial_password:
+                admin = User(
+                    email=admin_email,
+                    full_name=os.environ.get("INITIAL_ADMIN_NAME", "NOC Administrator"),
+                    hashed_password=hash_password(initial_password),
+                    role=UserRole.ADMIN,
+                    is_active=True,
+                )
+                db.add(admin)
+                print(f"  + Created admin user '{admin_email}' from INITIAL_ADMIN_PASSWORD.")
+            else:
+                print("  [*] Notice: INITIAL_ADMIN_PASSWORD not set in environment. Provision administrator via 'python backend/scripts/create_admin.py'.")
 
         # 2. Device Group & Credential
         group = db.scalar(select(DeviceGroup).where(DeviceGroup.name == "Core Network"))

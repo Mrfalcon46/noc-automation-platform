@@ -63,7 +63,7 @@ class DeviceSyncService:
         for item in raw_devices:
             librenms_id = item.get("device_id")
             hostname = item.get("hostname") or item.get("sysName") or f"device-{librenms_id}"
-            ip = item.get("ip") or item.get("hostname") or "0.0.0.0"
+            ip = item.get("ip") or item.get("hostname") or "0.0.0.0"  # nosec B104
             os_name = item.get("os")
             hardware = item.get("hardware")
             version = item.get("version")

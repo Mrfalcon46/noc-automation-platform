@@ -9,14 +9,11 @@ migration init-container in docker-compose.yml).
 
 from logging.config import fileConfig
 
-from alembic import context
-from sqlalchemy import pool
-
-from app.config import get_settings
-from app.core.database import Base, sync_engine
-
 # Import ALL models so Alembic can detect them for autogenerate
 import app.models  # noqa: F401
+from alembic import context
+from app.config import get_settings
+from app.core.database import Base, sync_engine
 
 # Alembic Config object
 config = context.config

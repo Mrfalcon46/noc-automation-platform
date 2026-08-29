@@ -7,7 +7,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-noc_platform}
       POSTGRES_USER: ${DB_USER:-noc_admin}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-noc_secure_pass_2026}
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD is required}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -16,7 +16,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - noc-net
+      - backend-internal-net
 
   # ── Redis Broker (Celery Queues — Contract C2, noeviction) ────
   redis-broker:
@@ -32,7 +32,7 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - noc-net
+      - backend-internal-net
 
   # ── Redis Cache (App Cache & Device Locks — LRU eviction) ─────
   redis-cache:
@@ -48,7 +48,7 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - noc-net
+      - backend-internal-net
 
   # ── Migration Init-Container (H-7) ────────────────────────────
   # Runs `alembic upgrade head` ONCE before any API/worker boots,
@@ -61,14 +61,14 @@ services:
     restart: "no"
     command: ["alembic", "upgrade", "head"]
     environment:
-      - SECRET_KEY=${SECRET_KEY}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
+      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
+      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
     depends_on:
       db:
         condition: service_healthy
     networks:
-      - noc-net
+      - backend-internal-net
 
   # ── WhatsApp Gateway (Evolution API — Option 1 QR Pairing) ───
   whatsapp-gateway:
@@ -77,15 +77,13 @@ services:
     restart: unless-stopped
     environment:
       SERVER_URL: ${WHATSAPP_GATEWAY_URL:-http://whatsapp-gateway:8080}
-      AUTHENTICATION_API_KEY: ${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}
+      AUTHENTICATION_API_KEY: "${WHATSAPP_GATEWAY_KEY:?Error: WHATSAPP_GATEWAY_KEY is required}"
       DATABASE_ENABLED: "false"
       LOG_LEVEL: "ERROR,WARN"
-    ports:
-      - "8080:8080"
     volumes:
       - evolution_instances:/evolution/instances
     networks:
-      - noc-net
+      - backend-internal-net
 
   # ── FastAPI Backend API Server ────────────────────────────────
   backend:
@@ -98,14 +96,14 @@ services:
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
       - DEBUG=${DEBUG:-false}
-      - SECRET_KEY=${SECRET_KEY}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-      - DATABASE_ASYNC_URL=postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
-      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
+      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
+      - "DATABASE_ASYNC_URL=postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
+      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - EVOLUTION_API_URL=http://whatsapp-gateway:8080
-      - EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}
+      - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:?Error: WHATSAPP_GATEWAY_KEY is required}"
       - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
@@ -119,7 +117,8 @@ services:
       redis-cache:
         condition: service_healthy
     networks:
-      - noc-net
+      - frontend-net
+      - backend-internal-net
 
   # ── Celery Default Worker (Alerts & Notifications) ────────────
   celery-default:
@@ -131,15 +130,15 @@ services:
     command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "default", "-c", "2", "-l", "info"]
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - SECRET_KEY=${SECRET_KEY}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
+      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
+      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
       - EVOLUTION_API_URL=http://whatsapp-gateway:8080
-      - EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}
+      - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:?Error: WHATSAPP_GATEWAY_KEY is required}"
       - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
     depends_on:
       db:
@@ -149,7 +148,8 @@ services:
       redis-broker:
         condition: service_healthy
     networks:
-      - noc-net
+      - frontend-net
+      - backend-internal-net
 
   # ── Celery Config Worker (Dedicated Switch Config Queue - C3) ──
   celery-config:
@@ -161,9 +161,9 @@ services:
     command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "config", "-c", "1", "-l", "info"]
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - SECRET_KEY=${SECRET_KEY}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
+      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
+      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
@@ -178,7 +178,8 @@ services:
       redis-cache:
         condition: service_healthy
     networks:
-      - noc-net
+      - frontend-net
+      - backend-internal-net
 
   # ── Celery Beat Scheduler (Periodic Alert Polling) ────────────
   celery-beat:
@@ -190,9 +191,9 @@ services:
     command: ["celery", "-A", "app.celery_app.celery", "beat", "-l", "info"]
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - SECRET_KEY=${SECRET_KEY}
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
-      - DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:-noc_secure_pass_2026}@db:5432/${DB_NAME:-noc_platform}
+      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
+      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
+      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
@@ -204,7 +205,8 @@ services:
       redis-broker:
         condition: service_healthy
     networks:
-      - noc-net
+      - frontend-net
+      - backend-internal-net
 
   # ── Frontend Web Console & Nginx Edge Reverse Proxy ───────────
   frontend:
@@ -218,11 +220,14 @@ services:
     depends_on:
       - backend
     networks:
-      - noc-net
+      - frontend-net
 
 networks:
-  noc-net:
+  frontend-net:
     driver: bridge
+  backend-internal-net:
+    driver: bridge
+    internal: true
 
 volumes:
   postgres_data:

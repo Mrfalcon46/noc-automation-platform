@@ -97,7 +97,7 @@ class Device(Base):
     os_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="active", nullable=False)  # active, down, maintenance
-    
+
     site_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sites.id", ondelete="SET NULL"), nullable=True
     )

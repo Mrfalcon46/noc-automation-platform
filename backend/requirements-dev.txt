@@ -16,5 +16,7 @@ fakeredis[lua]>=2.23.0
 # Test Data Factories
 factory-boy>=3.3.0
 
-# Linting & Formatting (optional)
+# Linting, Security & Formatting
 ruff>=0.4.0
+bandit>=1.7.8
+

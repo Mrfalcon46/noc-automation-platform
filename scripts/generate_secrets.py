@@ -61,6 +61,16 @@ def main() -> None:
         changed = True
         print("[generate-secrets] Generated new ENCRYPTION_KEY.")
 
+    if _is_weak(_current_value(content, "DB_PASSWORD")):
+        content = _replace(content, "DB_PASSWORD", _secrets.token_urlsafe(24))
+        changed = True
+        print("[generate-secrets] Generated new strong DB_PASSWORD.")
+
+    if _is_weak(_current_value(content, "WHATSAPP_GATEWAY_KEY")):
+        content = _replace(content, "WHATSAPP_GATEWAY_KEY", _secrets.token_urlsafe(32))
+        changed = True
+        print("[generate-secrets] Generated new strong WHATSAPP_GATEWAY_KEY.")
+
     if changed:
         with open(ENV_PATH, "w", encoding="utf-8") as handle:
             handle.write(content)

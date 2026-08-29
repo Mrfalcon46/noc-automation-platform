@@ -8,7 +8,7 @@ Security hardening (C-3 / M-2 / M-6):
 
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.user import UserRole
 

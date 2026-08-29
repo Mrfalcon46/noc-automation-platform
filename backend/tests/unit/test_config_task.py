@@ -3,14 +3,14 @@ Unit tests for Celery execute_config_job_task.
 """
 
 from unittest.mock import patch
-import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
 
+import pytest
 from app.core.database import Base
 from app.models.config_job import ConfigJob, ConfigTemplate
 from app.models.device import Device
 from app.tasks.config_tasks import execute_config_job_task
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
 
 
 @pytest.fixture

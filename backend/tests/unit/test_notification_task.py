@@ -3,14 +3,14 @@ Unit tests for Celery dispatch_ticket_whatsapp_notification task.
 """
 
 from unittest.mock import MagicMock, patch
-import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
 
+import pytest
 from app.core.database import Base
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket, TicketAssignment
 from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 
 @pytest.fixture
