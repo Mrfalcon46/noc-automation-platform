@@ -1,16 +1,47 @@
 import React, { useEffect, useState } from 'react';
-import { notificationsApi } from '../api/client';
-import { MessageSquare, QrCode, RefreshCw, Send, CheckCircle, AlertTriangle } from 'lucide-react';
+import { notificationsApi, ticketsApi, engineersApi } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import {
+  MessageSquare,
+  QrCode,
+  RefreshCw,
+  Send,
+  CheckCircle,
+  AlertTriangle,
+  ShieldAlert,
+  FileText,
+  User,
+  Phone,
+  Radio,
+  Check,
+} from 'lucide-react';
 import { AlertBadge } from '../components/AlertBadge';
 
 export const SettingsPage = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+
   const [statusData, setStatusData] = useState({ state: 'checking', instance: '' });
   const [qrCodeData, setQrCodeData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [fetchingQr, setFetchingQr] = useState(false);
+
+  // Test notification state
   const [testPhone, setTestPhone] = useState('');
-  const [testMessage, setTestMessage] = useState('NOC Automation Platform test alert');
+  const [testMessage, setTestMessage] = useState('NOC Platform test alert — WhatsApp Gateway Operational');
   const [sendingTest, setSendingTest] = useState(false);
   const [testResult, setTestResult] = useState(null);
+
+  // Active tickets & incident dispatcher state
+  const [activeTickets, setActiveTickets] = useState([]);
+  const [engineers, setEngineers] = useState([]);
+  const [selectedTicketId, setSelectedTicketId] = useState('');
+  const [recipientType, setRecipientType] = useState('engineer'); // 'engineer' or 'custom'
+  const [selectedEngineerId, setSelectedEngineerId] = useState('');
+  const [customRecipientPhone, setCustomRecipientPhone] = useState('');
+  const [customNote, setCustomNote] = useState('');
+  const [dispatching, setDispatching] = useState(false);
+  const [dispatchResult, setDispatchResult] = useState(null);
 
   const fetchStatus = async () => {
     setLoading(true);
@@ -24,28 +55,77 @@ export const SettingsPage = () => {
     }
   };
 
-  const fetchQrCode = async () => {
+  const fetchTicketsAndEngineers = async () => {
     try {
-      const res = await notificationsApi.getQrCode();
-      setQrCodeData(res.data);
+      const [ticketsRes, engRes] = await Promise.all([
+        ticketsApi.list({ limit: 50 }),
+        engineersApi.list(),
+      ]);
+
+      const allTickets = Array.isArray(ticketsRes.data) ? ticketsRes.data : (ticketsRes.data?.items || []);
+      // Filter active open/acknowledged tickets
+      const openTickets = allTickets.filter((t) => t.status !== 'resolved' && t.status !== 'closed');
+      setActiveTickets(openTickets);
+      if (openTickets.length > 0 && !selectedTicketId) {
+        setSelectedTicketId(openTickets[0].id);
+      }
+
+      const engList = Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []);
+      setEngineers(engList);
+      const onCall = engList.find((e) => e.is_on_call);
+      if (onCall) {
+        setSelectedEngineerId(onCall.id);
+      } else if (engList.length > 0) {
+        setSelectedEngineerId(engList[0].id);
+      }
     } catch (err) {
-      alert('Failed to retrieve QR code: ' + (err.response?.data?.detail || err.message));
+      console.error('Failed fetching tickets/engineers for dispatcher', err);
     }
   };
 
   useEffect(() => {
-    fetchStatus();
-  }, []);
+    if (isAdmin) {
+      fetchStatus();
+      fetchTicketsAndEngineers();
+    }
+  }, [isAdmin]);
+
+  const fetchQrCode = async () => {
+    setFetchingQr(true);
+    try {
+      const res = await notificationsApi.getQrCode();
+      setQrCodeData(res.data);
+
+      // Start status polling while scanning
+      const pollTimer = setInterval(async () => {
+        try {
+          const pollRes = await notificationsApi.getStatus();
+          if (pollRes.data?.state === 'open') {
+            setStatusData(pollRes.data);
+            setQrCodeData(null);
+            clearInterval(pollTimer);
+          }
+        } catch {}
+      }, 4000);
+
+      // Auto stop polling after 2 minutes
+      setTimeout(() => clearInterval(pollTimer), 120000);
+    } catch (err) {
+      alert('Failed to retrieve QR code: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setFetchingQr(false);
+    }
+  };
 
   const handleSendTest = async () => {
     if (!testPhone) {
-      alert('Please enter a phone number');
+      alert('Please enter a phone number with country code');
       return;
     }
     setSendingTest(true);
     setTestResult(null);
     try {
-      const res = await notificationsApi.sendTest(testPhone, testMessage);
+      await notificationsApi.sendTest(testPhone, testMessage);
       setTestResult({ success: true, message: 'Message successfully dispatched!' });
     } catch (err) {
       setTestResult({ success: false, message: err.response?.data?.detail || err.message });
@@ -54,20 +134,73 @@ export const SettingsPage = () => {
     }
   };
 
+  const handleDispatchTicket = async () => {
+    if (!selectedTicketId) {
+      alert('Please select an active ticket');
+      return;
+    }
+
+    setDispatching(true);
+    setDispatchResult(null);
+    try {
+      const payload = {
+        ticket_id: Number(selectedTicketId),
+        engineer_id: recipientType === 'engineer' ? Number(selectedEngineerId) : undefined,
+        recipient_phone: recipientType === 'custom' ? customRecipientPhone : undefined,
+        custom_note: customNote || undefined,
+      };
+
+      const res = await notificationsApi.dispatchTicketAlert(payload);
+      setDispatchResult({
+        success: true,
+        message: `Ticket alert ${res.data.ticket_number} dispatched to ${res.data.recipient}!`,
+      });
+      setCustomNote('');
+    } catch (err) {
+      setDispatchResult({
+        success: false,
+        message: err.response?.data?.detail || err.message,
+      });
+    } finally {
+      setDispatching(false);
+    }
+  };
+
+  const selectedTicket = activeTickets.find((t) => t.id === Number(selectedTicketId));
+  const selectedEngineer = engineers.find((e) => e.id === Number(selectedEngineerId));
+
+  // ── Role Guard ──────────────────────────────────────────────────
+  if (!isAdmin) {
+    return (
+      <div className="card" style={{ maxWidth: '600px', margin: '4rem auto', textAlign: 'center', padding: '3rem 2rem' }}>
+        <div style={{ display: 'inline-flex', padding: '16px', background: 'rgba(239, 68, 68, 0.15)', borderRadius: '50%', color: '#ef4444', marginBottom: '1.5rem' }}>
+          <ShieldAlert size={36} />
+        </div>
+        <h2 style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}>Administrator Access Required</h2>
+        <p style={{ color: '#9ca3af', marginBottom: '2rem', fontSize: '0.9rem' }}>
+          WhatsApp Gateway configuration and manual alert dispatching are restricted to system administrators.
+        </p>
+        <a href="/" className="btn btn-primary" style={{ display: 'inline-flex', justifyContent: 'center' }}>
+          Return to Dashboard
+        </a>
+      </div>
+    );
+  }
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Platform & WhatsApp Gateway Settings</h1>
-          <p className="page-subtitle">Configure self-hosted Evolution API integration and session pairing</p>
+          <h1 className="page-title">WhatsApp Gateway & Incident Dispatch</h1>
+          <p className="page-subtitle">Configure self-hosted Evolution API integration, pair session QR code, and dispatch incident alerts</p>
         </div>
-        <button className="btn btn-secondary" onClick={fetchStatus} disabled={loading}>
+        <button className="btn btn-secondary" onClick={() => { fetchStatus(); fetchTicketsAndEngineers(); }} disabled={loading}>
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span>Refresh Status</span>
+          <span>Refresh</span>
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
         {/* ── WhatsApp Connection Status Card ──────────────────────── */}
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
@@ -77,7 +210,7 @@ export const SettingsPage = () => {
               </div>
               <div>
                 <h3 style={{ fontSize: '1.1rem' }}>Evolution API Gateway</h3>
-                <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Self-hosted container (Free tier, zero per-message cost)</p>
+                <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>WhatsApp Multi-Device Session</p>
               </div>
             </div>
             <AlertBadge severity={statusData.state === 'open' ? 'online' : 'critical'} />
@@ -96,38 +229,51 @@ export const SettingsPage = () => {
             </div>
           </div>
 
-          <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} onClick={fetchQrCode}>
-            <QrCode size={16} /> Scan Pairing QR Code
+          <button
+            className="btn btn-primary"
+            style={{ width: '100%', justifyContent: 'center' }}
+            onClick={fetchQrCode}
+            disabled={fetchingQr}
+          >
+            <QrCode size={16} className={fetchingQr ? 'animate-spin' : ''} />
+            <span>{fetchingQr ? 'Generating QR Code...' : 'Scan Pairing QR Code'}</span>
           </button>
 
           {/* QR Code display */}
           {qrCodeData && (
-            <div style={{ marginTop: '1.5rem', textAlign: 'center', background: '#ffffff', padding: '1.5rem', borderRadius: '8px' }}>
+            <div style={{ marginTop: '1.5rem', textAlign: 'center', background: '#ffffff', padding: '1.5rem', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.3)' }}>
               {qrCodeData.base64 ? (
-                <img src={qrCodeData.base64} alt="Evolution API QR Code" style={{ maxWidth: '240px', margin: '0 auto' }} />
+                <img
+                  src={qrCodeData.base64}
+                  alt="WhatsApp Pairing QR Code"
+                  style={{ maxWidth: '240px', width: '100%', height: 'auto', margin: '0 auto', display: 'block', imageRendering: 'pixelated' }}
+                />
               ) : (
-                <div style={{ color: '#111827', fontFamily: 'var(--font-mono)', fontSize: '0.85rem' }}>
-                  Pairing Code: <strong>{qrCodeData.pairingCode || 'N/A'}</strong>
+                <div style={{ color: '#111827', fontFamily: 'var(--font-mono)', fontSize: '1rem', padding: '1rem' }}>
+                  Pairing Code: <strong>{qrCodeData.pairingCode || qrCodeData.code || 'Generating...'}</strong>
                 </div>
               )}
-              <p style={{ color: '#4b5563', fontSize: '0.8rem', marginTop: '0.5rem' }}>
-                Scan with WhatsApp on your phone (Linked Devices)
+              <p style={{ color: '#4b5563', fontSize: '0.8rem', marginTop: '0.75rem', fontWeight: '500' }}>
+                Open WhatsApp on phone → Linked Devices → Link a Device
               </p>
+              <div style={{ fontSize: '0.75rem', color: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginTop: '4px' }}>
+                <span className="pulse-dot"></span> Waiting for phone scan...
+              </div>
             </div>
           )}
         </div>
 
         {/* ── Test Message Dispatcher ──────────────────────────────── */}
         <div className="card">
-          <h3 style={{ marginBottom: '0.5rem' }}>Send Test WhatsApp Alert</h3>
+          <h3 style={{ marginBottom: '0.5rem' }}>Send Diagnostic WhatsApp Alert</h3>
           <p style={{ fontSize: '0.85rem', color: '#9ca3af', marginBottom: '1.25rem' }}>
-            Verify that outbound alerts reach the intended engineer's mobile device.
+            Verify that outbound alerts reach the intended engineer's mobile device via WhatsApp.
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
             <div>
               <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
-                Recipient Phone Number (with Country Code)
+                Recipient Phone Number (e.g. +15551234567)
               </label>
               <input
                 className="input"
@@ -138,7 +284,7 @@ export const SettingsPage = () => {
             </div>
             <div>
               <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
-                Test Message
+                Test Message Content
               </label>
               <textarea
                 className="textarea"
@@ -150,7 +296,7 @@ export const SettingsPage = () => {
           </div>
 
           <button
-            className="btn btn-primary"
+            className="btn btn-secondary"
             style={{ width: '100%', justifyContent: 'center' }}
             disabled={sendingTest}
             onClick={handleSendTest}
@@ -174,6 +320,161 @@ export const SettingsPage = () => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* ── Active Incident Ticket Alert Dispatcher ──────────────────── */}
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+          <div>
+            <h3 style={{ fontSize: '1.15rem' }}>Manual Incident Ticket Dispatcher</h3>
+            <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
+              Broadcast full ticket details directly to on-call personnel or specific field engineers
+            </p>
+          </div>
+          <span className="badge badge-info">{activeTickets.length} Active Tickets</span>
+        </div>
+
+        {activeTickets.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '2.5rem', color: '#9ca3af' }}>
+            <CheckCircle size={32} color="#10b981" style={{ margin: '0 auto 10px' }} />
+            <p>No active unresolved tickets at this time. All clear!</p>
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '1.5rem' }}>
+            {/* Form Column */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+              <div>
+                <label style={{ fontSize: '0.85rem', fontWeight: '600', color: '#f3f4f6', display: 'block', marginBottom: '6px' }}>
+                  1. Select Active Incident Ticket
+                </label>
+                <select
+                  className="select"
+                  value={selectedTicketId}
+                  onChange={(e) => setSelectedTicketId(e.target.value)}
+                >
+                  {activeTickets.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      [{t.priority}] {t.ticket_number} — {t.title} ({t.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.85rem', fontWeight: '600', color: '#f3f4f6', display: 'block', marginBottom: '6px' }}>
+                  2. Select Recipient
+                </label>
+                <div style={{ display: 'flex', gap: '1rem', marginBottom: '0.75rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', cursor: 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="recipientType"
+                      checked={recipientType === 'engineer'}
+                      onChange={() => setRecipientType('engineer')}
+                    />
+                    Roster Engineer
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', cursor: 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="recipientType"
+                      checked={recipientType === 'custom'}
+                      onChange={() => setRecipientType('custom')}
+                    />
+                    Custom Phone Number
+                  </label>
+                </div>
+
+                {recipientType === 'engineer' ? (
+                  <select
+                    className="select"
+                    value={selectedEngineerId}
+                    onChange={(e) => setSelectedEngineerId(e.target.value)}
+                  >
+                    {engineers.map((eng) => (
+                      <option key={eng.id} value={eng.id}>
+                        {eng.name} ({eng.phone}) {eng.is_on_call ? '⭐ Primary On-Call' : `(Tier ${eng.tier})`}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="input"
+                    placeholder="Enter phone with country code: e.g. +15551234567"
+                    value={customRecipientPhone}
+                    onChange={(e) => setCustomRecipientPhone(e.target.value)}
+                  />
+                )}
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.85rem', fontWeight: '600', color: '#f3f4f6', display: 'block', marginBottom: '6px' }}>
+                  3. Optional Admin Note / Dispatch Instructions
+                </label>
+                <input
+                  className="input"
+                  placeholder="e.g. Please check core fiber uplink in Rack B-04 immediately"
+                  value={customNote}
+                  onChange={(e) => setCustomNote(e.target.value)}
+                />
+              </div>
+
+              <button
+                className="btn btn-primary"
+                style={{ justifyContent: 'center', marginTop: '0.5rem' }}
+                onClick={handleDispatchTicket}
+                disabled={dispatching}
+              >
+                <Send size={16} className={dispatching ? 'animate-spin' : ''} />
+                <span>{dispatching ? 'Dispatching WhatsApp Card...' : 'Dispatch Ticket Alert to Engineer'}</span>
+              </button>
+
+              {dispatchResult && (
+                <div
+                  style={{
+                    padding: '0.75rem',
+                    borderRadius: '8px',
+                    background: dispatchResult.success ? 'var(--status-ok-bg)' : 'var(--status-critical-bg)',
+                    border: `1px solid ${dispatchResult.success ? 'var(--status-ok)' : 'var(--status-critical)'}`,
+                    color: dispatchResult.success ? '#34d399' : '#f87171',
+                    fontSize: '0.85rem',
+                  }}
+                >
+                  {dispatchResult.message}
+                </div>
+              )}
+            </div>
+
+            {/* Preview Column */}
+            <div style={{ background: 'var(--bg-input)', padding: '1.25rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <h4 style={{ fontSize: '0.9rem', color: '#3b82f6', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <MessageSquare size={16} /> WhatsApp Message Preview
+              </h4>
+              {selectedTicket ? (
+                <div style={{ background: '#0b141a', color: '#e9edef', padding: '1rem', borderRadius: '8px', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', whiteSpace: 'pre-wrap', lineHeight: 1.5, borderLeft: '4px solid #25d366' }}>
+                  <div>🚨 <strong>*NOC INCIDENT ALERT*</strong> 🚨</div>
+                  <div style={{ marginTop: '6px' }}><strong>*Ticket:*</strong> {selectedTicket.ticket_number}</div>
+                  <div><strong>*Priority:*</strong> {selectedTicket.priority}</div>
+                  <div><strong>*Title:*</strong> {selectedTicket.title}</div>
+                  <div><strong>*Status:*</strong> {selectedTicket.status?.toUpperCase()}</div>
+                  <div style={{ marginTop: '6px' }}>
+                    <strong>*Recipient:*</strong> {recipientType === 'engineer' ? `${selectedEngineer?.name || 'Engineer'} (${selectedEngineer?.phone || 'N/A'})` : customRecipientPhone}
+                  </div>
+                  {customNote && (
+                    <div style={{ marginTop: '6px', color: '#60a5fa' }}>
+                      💬 <strong>*Admin Note:*</strong> {customNote}
+                    </div>
+                  )}
+                  <div style={{ marginTop: '8px', color: '#8696a0', fontSize: '0.75rem' }}>
+                    Reply: <strong>ACK</strong> to accept | <strong>RESOLVE</strong> to close
+                  </div>
+                </div>
+              ) : (
+                <div style={{ color: '#9ca3af', fontSize: '0.85rem' }}>Select a ticket to preview alert message</div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

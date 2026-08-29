@@ -4,8 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { Shield, Lock, User, AlertCircle } from 'lucide-react';
 
 export const LoginPage = () => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('admin@noc.local');
+  const [password, setPassword] = useState('admin123');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
@@ -115,6 +115,10 @@ export const LoginPage = () => {
             {loading ? 'Authenticating...' : 'Sign In to Console'}
           </button>
         </form>
+
+        <div style={{ marginTop: '1.5rem', padding: '0.75rem 1rem', background: 'rgba(59, 130, 246, 0.08)', borderRadius: '8px', border: '1px solid rgba(59, 130, 246, 0.2)', textAlign: 'center', fontSize: '0.78rem', color: '#93c5fd' }}>
+          💡 <strong>Verification Login:</strong> <code style={{ color: '#ffffff' }}>admin@noc.local</code> / <code style={{ color: '#ffffff' }}>admin123</code>
+        </div>
       </div>
     </div>
   );

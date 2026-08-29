@@ -10,11 +10,13 @@ import {
   Settings,
   LogOut,
   Shield,
+  Radio,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export const Sidebar = () => {
   const { user, logout } = useAuth();
+  const isAdmin = user?.role === 'admin';
 
   const navItems = [
     { to: '/', label: 'Overview', icon: Activity },
@@ -22,9 +24,12 @@ export const Sidebar = () => {
     { to: '/tickets', label: 'Incident Tickets', icon: FileText },
     { to: '/devices', label: 'Switch Inventory', icon: Server },
     { to: '/config-wizard', label: 'Config Wizard', icon: Terminal },
-    { to: '/engineers', label: 'Engineer Roster', icon: Users },
-    { to: '/settings', label: 'WhatsApp & Settings', icon: Settings },
+    { to: '/engineers', label: 'Engineer Roster', icon: Users, adminOnly: true },
+    { to: '/librenms', label: 'LibreNMS NMS', icon: Radio, adminOnly: true },
+    { to: '/settings', label: 'WhatsApp & Settings', icon: Settings, adminOnly: true },
   ];
+
+  const visibleNavItems = navItems.filter((item) => !item.adminOnly || isAdmin);
 
   return (
     <aside className="sidebar">
@@ -41,7 +46,7 @@ export const Sidebar = () => {
       </div>
 
       <nav className="sidebar-nav">
-        {navItems.map((item) => {
+        {visibleNavItems.map((item) => {
           const Icon = item.icon;
           return (
             <NavLink

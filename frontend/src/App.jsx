@@ -8,6 +8,7 @@ import { TicketsPage } from './pages/TicketsPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { ConfigWizardPage } from './pages/ConfigWizardPage';
 import { EngineersPage } from './pages/EngineersPage';
+import { LibreNMSPage } from './pages/LibreNMSPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { LoginPage } from './pages/LoginPage';
 
@@ -85,6 +86,14 @@ export const App = () => {
             element={
               <ProtectedLayout>
                 <EngineersPage />
+              </ProtectedLayout>
+            }
+          />
+          <Route
+            path="/librenms"
+            element={
+              <ProtectedLayout>
+                <LibreNMSPage />
               </ProtectedLayout>
             }
           />

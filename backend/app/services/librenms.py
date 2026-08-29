@@ -92,6 +92,49 @@ class LibreNMSClient:
             logger.error(f"Error fetching devices from LibreNMS: {exc}")
             raise
 
+    async def test_connection(self) -> dict[str, Any]:
+        """Test live API connectivity and token authentication with LibreNMS server."""
+        if not self.base_url or not self.api_token:
+            return {"connected": False, "error": "LibreNMS URL or API Token is not configured."}
+
+        url = f"{self.base_url}/api/v0/system"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                response = await client.get(url, headers=self.headers)
+                if response.status_code == 200:
+                    data = response.json()
+                    return {
+                        "connected": True,
+                        "status_code": 200,
+                        "message": "Connection established successfully.",
+                        "system": data.get("system") or data,
+                    }
+                elif response.status_code in (401, 403):
+                    return {
+                        "connected": False,
+                        "status_code": response.status_code,
+                        "error": "Authentication failed. Invalid API token.",
+                    }
+                # Fallback check against /api/v0/devices
+                fallback = await client.get(f"{self.base_url}/api/v0/devices", headers=self.headers)
+                if fallback.status_code == 200:
+                    return {
+                        "connected": True,
+                        "status_code": 200,
+                        "message": "Connected to LibreNMS device API successfully.",
+                    }
+                return {
+                    "connected": False,
+                    "status_code": response.status_code,
+                    "error": f"LibreNMS returned HTTP {response.status_code}",
+                }
+        except httpx.ConnectError:
+            return {"connected": False, "error": f"Cannot reach LibreNMS at {self.base_url} (Connection refused/unreachable)."}
+        except httpx.TimeoutException:
+            return {"connected": False, "error": f"Connection to {self.base_url} timed out (8s)."}
+        except Exception as exc:
+            return {"connected": False, "error": str(exc)}
+
     # ── Sync Methods (Celery Prefork Worker path) ────────────────
     def sync_get_alerts(self, state: int | None = None) -> list[dict[str, Any]]:
         """Synchronous alert fetch for Celery background tasks."""

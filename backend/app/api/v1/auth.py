@@ -11,10 +11,11 @@ Authentication Endpoints.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_role
 from app.config import get_settings
 from app.core.rate_limit import is_rate_limited
 from app.core.security import (
@@ -164,3 +165,41 @@ async def get_me(
 ):
     """Get the profile of the currently authenticated user."""
     return current_user
+
+
+class AdminPasswordResetRequest(BaseModel):
+    password: str = Field(..., min_length=8, max_length=72)
+
+
+@router.get("/users", response_model=list[UserResponse])
+async def list_users(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """List all registered system users (Admin only)."""
+    result = await db.execute(select(User).order_by(User.id.asc()))
+    return result.scalars().all()
+
+
+@router.put("/users/{user_id}/password", response_model=MessageResponse)
+async def update_user_password(
+    user_id: int,
+    payload: AdminPasswordResetRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Reset or change password for a user account (Admin only)."""
+    if not any(ch.isalpha() for ch in payload.password) or not any(ch.isdigit() for ch in payload.password):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Password must contain at least one letter and one digit",
+        )
+    user = await db.scalar(select(User).where(User.id == user_id))
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    user.hashed_password = hash_password(payload.password)
+    user.token_version += 1
+    await db.flush()
+    return MessageResponse(message=f"Password for user '{user.email}' updated successfully")
+

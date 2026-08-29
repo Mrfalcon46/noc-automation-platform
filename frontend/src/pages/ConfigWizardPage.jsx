@@ -1,14 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import { devicesApi, templatesApi, configJobsApi } from '../api/client';
 import { LiveTerminal } from '../components/LiveTerminal';
-import { Terminal, CheckCircle, AlertTriangle, ArrowRight, ArrowLeft, Play, ShieldAlert } from 'lucide-react';
+import {
+  Terminal,
+  CheckCircle,
+  AlertTriangle,
+  ArrowRight,
+  ArrowLeft,
+  Play,
+  ShieldAlert,
+  Layers,
+  Network,
+  Shield,
+  Clock,
+  Type,
+  Sliders,
+  Sparkles,
+} from 'lucide-react';
 
 export const ConfigWizardPage = () => {
   const [currentStep, setCurrentStep] = useState(1);
   const [devices, setDevices] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState([]);
-  const [configMode, setConfigMode] = useState('template'); // 'template' or 'raw'
+  const [configMode, setConfigMode] = useState('guided'); // 'guided', 'template', 'raw'
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [templateVariables, setTemplateVariables] = useState({});
   const [rawCommands, setRawCommands] = useState('');
@@ -16,6 +31,46 @@ export const ConfigWizardPage = () => {
   const [previewErrors, setPreviewErrors] = useState([]);
   const [activeJob, setActiveJob] = useState(null);
   const [isExecuting, setIsExecuting] = useState(false);
+
+  // ── Guided Feature Builder State ────────────────────────────────
+  const [guidedFeature, setGuidedFeature] = useState('vlan');
+  const [vlanData, setVlanData] = useState({
+    vlan_id: '100',
+    name: 'DATA_VLAN',
+    port: 'GigabitEthernet0/1',
+    mode: 'access',
+    allowed_vlans: '10,20,100',
+  });
+  const [interfaceData, setInterfaceData] = useState({
+    interface_name: 'GigabitEthernet0/2',
+    description: 'Uplink to Core Firewall',
+    admin_state: 'no shutdown',
+    speed: 'auto',
+  });
+  const [routeData, setRouteData] = useState({
+    destination: '10.50.0.0',
+    netmask: '255.255.255.0',
+    next_hop: '10.0.0.254',
+    metric: '1',
+  });
+  const [aclData, setAclData] = useState({
+    acl_name: 'RESTRICT_GUEST',
+    action: 'permit',
+    protocol: 'tcp',
+    source: '10.100.0.0 0.0.0.255',
+    destination: 'any',
+    port: '443',
+  });
+  const [servicesData, setServicesData] = useState({
+    ntp_primary: 'pool.ntp.org',
+    ntp_secondary: 'time.google.com',
+    dns_primary: '1.1.1.1',
+    syslog_host: '10.0.0.20',
+  });
+  const [hostnameData, setHostnameData] = useState({
+    hostname: 'sw-core-01',
+    banner_motd: 'AUTHORIZED ACCESS ONLY - NOC PLATFORM',
+  });
 
   useEffect(() => {
     devicesApi.list().then((res) => setDevices(Array.isArray(res.data) ? res.data : (res.data?.items || [])));
@@ -42,8 +97,107 @@ export const ConfigWizardPage = () => {
     }
   };
 
+  // ── Multi-Vendor Guided Command Generator ───────────────────────
+  const generateGuidedCommands = () => {
+    const selectedDevices = devices.filter((d) => selectedDeviceIds.includes(d.id));
+    const isJuniper = selectedDevices.some((d) => d.vendor === 'juniper_junos' || d.vendor === 'juniper');
+
+    if (guidedFeature === 'vlan') {
+      if (isJuniper) {
+        let cmd = `set vlans ${vlanData.name || 'VLAN' + vlanData.vlan_id} vlan-id ${vlanData.vlan_id}`;
+        if (vlanData.port) {
+          cmd += `\nset interfaces ${vlanData.port} unit 0 family ethernet-switching vlan members ${vlanData.name || vlanData.vlan_id}`;
+        }
+        return cmd;
+      }
+      // Cisco IOS / NXOS / Arista EOS
+      let cmd = `vlan ${vlanData.vlan_id}\n name ${vlanData.name || 'VLAN_' + vlanData.vlan_id}\nexit`;
+      if (vlanData.port) {
+        cmd += `\ninterface ${vlanData.port}`;
+        if (vlanData.mode === 'access') {
+          cmd += `\n switchport mode access\n switchport access vlan ${vlanData.vlan_id}`;
+        } else {
+          cmd += `\n switchport mode trunk\n switchport trunk allowed vlan ${vlanData.allowed_vlans || vlanData.vlan_id}`;
+        }
+        cmd += `\n no shutdown\nexit`;
+      }
+      return cmd;
+    }
+
+    if (guidedFeature === 'interface') {
+      if (isJuniper) {
+        let cmd = `set interfaces ${interfaceData.interface_name} description "${interfaceData.description}"`;
+        if (interfaceData.admin_state === 'shutdown') {
+          cmd += `\nset interfaces ${interfaceData.interface_name} disable`;
+        } else {
+          cmd += `\ndelete interfaces ${interfaceData.interface_name} disable`;
+        }
+        return cmd;
+      }
+      let cmd = `interface ${interfaceData.interface_name}\n description ${interfaceData.description}\n ${interfaceData.admin_state}`;
+      if (interfaceData.speed !== 'auto') {
+        cmd += `\n speed ${interfaceData.speed}`;
+      }
+      cmd += `\nexit`;
+      return cmd;
+    }
+
+    if (guidedFeature === 'route') {
+      if (isJuniper) {
+        return `set routing-options static route ${routeData.destination}/${routeData.netmask} next-hop ${routeData.next_hop}`;
+      }
+      return `ip route ${routeData.destination} ${routeData.netmask} ${routeData.next_hop} ${routeData.metric || 1}`;
+    }
+
+    if (guidedFeature === 'acl') {
+      if (isJuniper) {
+        return `set firewall family inet filter ${aclData.acl_name} term 10 from source-address ${aclData.source}\nset firewall family inet filter ${aclData.acl_name} term 10 then ${aclData.action}`;
+      }
+      let cmd = `ip access-list extended ${aclData.acl_name}\n ${aclData.action} ${aclData.protocol} ${aclData.source} ${aclData.destination}`;
+      if (aclData.port && aclData.port !== 'any') {
+        cmd += ` eq ${aclData.port}`;
+      }
+      cmd += `\nexit`;
+      return cmd;
+    }
+
+    if (guidedFeature === 'services') {
+      if (isJuniper) {
+        return `set system ntp server ${servicesData.ntp_primary}\nset system name-server ${servicesData.dns_primary}\nset system syslog host ${servicesData.syslog_host} any any`;
+      }
+      let cmd = `ntp server ${servicesData.ntp_primary}`;
+      if (servicesData.ntp_secondary) {
+        cmd += `\nntp server ${servicesData.ntp_secondary}`;
+      }
+      if (servicesData.dns_primary) {
+        cmd += `\nip name-server ${servicesData.dns_primary}`;
+      }
+      if (servicesData.syslog_host) {
+        cmd += `\nlogging host ${servicesData.syslog_host}`;
+      }
+      return cmd;
+    }
+
+    if (guidedFeature === 'hostname') {
+      if (isJuniper) {
+        return `set system host-name ${hostnameData.hostname}`;
+      }
+      return `hostname ${hostnameData.hostname}\nbanner motd #\n${hostnameData.banner_motd}\n#`;
+    }
+
+    return '';
+  };
+
   // Step 3: Generate Preview
   const handleGeneratePreview = async () => {
+    if (configMode === 'guided') {
+      const generated = generateGuidedCommands();
+      setPreviewConfig(generated);
+      setPreviewErrors([]);
+      setCurrentStep(3);
+      return;
+    }
+
     if (configMode === 'raw') {
       setPreviewConfig(rawCommands);
       setPreviewErrors([]);
@@ -72,7 +226,7 @@ export const ConfigWizardPage = () => {
       const payload = {
         device_ids: selectedDeviceIds,
         template_id: configMode === 'template' ? Number(selectedTemplateId) : null,
-        raw_commands: configMode === 'raw' ? rawCommands : null,
+        raw_commands: configMode === 'guided' ? previewConfig : (configMode === 'raw' ? rawCommands : null),
         variables: configMode === 'template' ? templateVariables : {},
         dry_run: false,
       };
@@ -102,6 +256,51 @@ export const ConfigWizardPage = () => {
 
   const selectedTemplate = templates.find((t) => t.id === Number(selectedTemplateId));
 
+  const guidedCards = [
+    {
+      id: 'vlan',
+      title: 'VLAN & Port Assignment',
+      desc: 'Provision 802.1Q VLANs & assign access or trunk switchports',
+      icon: Layers,
+      color: '#3b82f6',
+    },
+    {
+      id: 'interface',
+      title: 'Interface State & Description',
+      desc: 'Set port descriptions, enable/disable up-down state, speed',
+      icon: Sliders,
+      color: '#10b981',
+    },
+    {
+      id: 'route',
+      title: 'Static Routing & Next-Hop',
+      desc: 'Add IPv4 static routes, gateways, and administrative metrics',
+      icon: Network,
+      color: '#8b5cf6',
+    },
+    {
+      id: 'acl',
+      title: 'ACL Traffic Security Filter',
+      desc: 'Define permit/deny access control lists for IP/TCP/UDP traffic',
+      icon: Shield,
+      color: '#f59e0b',
+    },
+    {
+      id: 'services',
+      title: 'NTP, DNS & Syslog Logging',
+      desc: 'Configure synchronization servers and remote logging facilities',
+      icon: Clock,
+      color: '#06b6d4',
+    },
+    {
+      id: 'hostname',
+      title: 'Hostname & MOTD Banner',
+      desc: 'Set device system identity and regulatory compliance warnings',
+      icon: Type,
+      color: '#ec4899',
+    },
+  ];
+
   return (
     <div>
       <div className="page-header">
@@ -112,31 +311,28 @@ export const ConfigWizardPage = () => {
       </div>
 
       {/* ── Progress Step Bar ────────────────────────────────────────── */}
-      <div className="wizard-steps card" style={{ padding: '1rem 2rem' }}>
+      <div className="wizard-steps card" style={{ padding: '1rem 2rem', marginBottom: '1.5rem' }}>
         {[
           { num: 1, label: 'Target Switches' },
-          { num: 2, label: 'Configuration & Variables' },
-          { num: 3, label: 'Diff & Preview' },
+          { num: 2, label: 'Configuration & Parameters' },
+          { num: 3, label: 'Diff & Safety Review' },
           { num: 4, label: 'Execution & Live Stream' },
         ].map((s) => (
-          <div
-            key={s.num}
-            className={`wizard-step ${currentStep === s.num ? 'active' : ''} ${currentStep > s.num ? 'completed' : ''}`}
-          >
-            <div className="step-num">{currentStep > s.num ? '✓' : s.num}</div>
-            <span>{s.label}</span>
+          <div key={s.num} className={`step-item ${currentStep === s.num ? 'active' : ''} ${currentStep > s.num ? 'completed' : ''}`}>
+            <div className="step-circle">{currentStep > s.num ? <CheckCircle size={16} /> : s.num}</div>
+            <span className="step-label">{s.label}</span>
           </div>
         ))}
       </div>
 
-      {/* ── STEP 1: Select Target Devices ───────────────────────────── */}
+      {/* ── STEP 1: Select Target Switches ───────────────────────────── */}
       {currentStep === 1 && (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <div>
-              <h3>Step 1: Select Target Switches ({selectedDeviceIds.length} Selected)</h3>
+              <h3>Step 1: Select Target Network Switches</h3>
               <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
-                Select switches to apply configuration. Atomic locks ensure no overlapping changes.
+                Select one or more switches to receive this configuration. Changes are locked per-device via Redis to prevent concurrent collisions.
               </p>
             </div>
             <button className="btn btn-secondary" onClick={handleSelectAllDevices}>
@@ -144,88 +340,446 @@ export const ConfigWizardPage = () => {
             </button>
           </div>
 
-          <div className="table-container" style={{ marginBottom: '1.5rem' }}>
+          <div style={{ maxHeight: '420px', overflowY: 'auto', marginBottom: '1.5rem' }}>
             <table className="table">
               <thead>
                 <tr>
-                  <th style={{ width: '40px' }}>Select</th>
+                  <th style={{ width: '40px' }}></th>
                   <th>Hostname</th>
-                  <th>IP Address</th>
-                  <th>Vendor</th>
-                  <th>Model / OS</th>
-                  <th>Site</th>
+                  <th>Management IP</th>
+                  <th>Vendor & Platform</th>
+                  <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {devices.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: '#9ca3af' }}>
-                      No switches registered. Please sync inventory or seed virtual lab switches.
+                {devices.map((d) => (
+                  <tr
+                    key={d.id}
+                    onClick={() => toggleSelectDevice(d.id)}
+                    style={{ cursor: 'pointer', background: selectedDeviceIds.includes(d.id) ? 'rgba(59, 130, 246, 0.08)' : 'transparent' }}
+                  >
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={selectedDeviceIds.includes(d.id)}
+                        onChange={() => {}}
+                      />
+                    </td>
+                    <td style={{ fontWeight: '600' }}>{d.hostname}</td>
+                    <td style={{ fontFamily: 'var(--font-mono)' }}>{d.ip_address}</td>
+                    <td style={{ textTransform: 'capitalize' }}>{d.vendor?.replace('_', ' ')}</td>
+                    <td>
+                      <span className={`badge ${d.status === 'online' ? 'badge-ok' : 'badge-crit'}`}>
+                        {d.status}
+                      </span>
                     </td>
                   </tr>
-                ) : (
-                  devices.map((d) => (
-                    <tr
-                      key={d.id}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => toggleSelectDevice(d.id)}
-                    >
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selectedDeviceIds.includes(d.id)}
-                          onChange={() => {}}
-                          style={{ cursor: 'pointer', transform: 'scale(1.2)' }}
-                        />
-                      </td>
-                      <td style={{ fontWeight: '600' }}>{d.hostname}</td>
-                      <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem' }}>{d.ip_address}</td>
-                      <td>
-                        <span className="badge badge-info">{d.vendor}</span>
-                      </td>
-                      <td>{d.hardware || d.model || 'Switch'}</td>
-                      <td>{d.location || d.site || 'Global DC'}</td>
-                    </tr>
-                  ))
+                ))}
+                {devices.length === 0 && (
+                  <tr>
+                    <td colSpan="5" style={{ textAlign: 'center', color: '#9ca3af', padding: '2rem' }}>
+                      No devices available in inventory. Please synchronize from LibreNMS.
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
+              {selectedDeviceIds.length} switch(es) selected
+            </span>
             <button
               className="btn btn-primary"
               disabled={selectedDeviceIds.length === 0}
               onClick={() => setCurrentStep(2)}
             >
-              <span>Next: Select Configuration</span>
+              <span>Next: Configure Parameters</span>
               <ArrowRight size={16} />
             </button>
           </div>
         </div>
       )}
 
-      {/* ── STEP 2: Configure Template & Variables ───────────────────── */}
+      {/* ── STEP 2: Configure Parameters ─────────────────────────────── */}
       {currentStep === 2 && (
         <div className="card">
-          <h3 style={{ marginBottom: '1rem' }}>Step 2: Configuration Mode & Parameters</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
+            <div>
+              <h3 style={{ fontSize: '1.2rem', marginBottom: '4px' }}>Step 2: Choose Configuration Method</h3>
+              <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
+                Use our guided form builder for fast, mistake-free provisioning, or switch to raw commands for custom scripts.
+              </p>
+            </div>
 
-          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.5rem' }}>
-            <button
-              className={`btn ${configMode === 'template' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setConfigMode('template')}
-            >
-              Jinja2 Template Engine
-            </button>
-            <button
-              className={`btn ${configMode === 'raw' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setConfigMode('raw')}
-            >
-              Raw CLI Commands
-            </button>
+            {/* Mode Switcher */}
+            <div style={{ display: 'flex', background: 'var(--bg-input)', padding: '4px', borderRadius: '8px', gap: '4px' }}>
+              <button
+                className={`btn ${configMode === 'guided' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                onClick={() => setConfigMode('guided')}
+              >
+                <Sparkles size={14} /> Guided Builder
+              </button>
+              <button
+                className={`btn ${configMode === 'template' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                onClick={() => setConfigMode('template')}
+              >
+                Jinja2 Templates
+              </button>
+              <button
+                className={`btn ${configMode === 'raw' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                onClick={() => setConfigMode('raw')}
+              >
+                Raw CLI
+              </button>
+            </div>
           </div>
 
-          {configMode === 'template' ? (
+          {/* ── Option A: Guided Feature Builder (Friendly) ─────────── */}
+          {configMode === 'guided' && (
+            <div>
+              {/* Feature Cards Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+                {guidedCards.map((card) => {
+                  const Icon = card.icon;
+                  const isSelected = guidedFeature === card.id;
+                  return (
+                    <div
+                      key={card.id}
+                      onClick={() => setGuidedFeature(card.id)}
+                      style={{
+                        padding: '1rem',
+                        borderRadius: '8px',
+                        border: `1.5px solid ${isSelected ? card.color : 'rgba(255,255,255,0.08)'}`,
+                        background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-input)',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                        <div style={{ padding: '6px', borderRadius: '6px', background: `${card.color}22`, color: card.color }}>
+                          <Icon size={18} />
+                        </div>
+                        <h4 style={{ fontSize: '0.95rem', color: isSelected ? '#ffffff' : '#e5e7eb', margin: 0 }}>
+                          {card.title}
+                        </h4>
+                      </div>
+                      <p style={{ fontSize: '0.75rem', color: '#9ca3af', margin: 0, lineHeight: 1.4 }}>
+                        {card.desc}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Dynamic Interactive Input Form */}
+              <div style={{ background: 'var(--bg-input)', padding: '1.25rem', borderRadius: '8px', marginBottom: '1.5rem' }}>
+                {guidedFeature === 'vlan' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>VLAN ID (1-4094) *</label>
+                      <input
+                        className="input"
+                        type="number"
+                        min="1"
+                        max="4094"
+                        placeholder="e.g. 100"
+                        value={vlanData.vlan_id}
+                        onChange={(e) => setVlanData({ ...vlanData, vlan_id: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>VLAN Name *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. DATA_CORP"
+                        value={vlanData.name}
+                        onChange={(e) => setVlanData({ ...vlanData, name: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Assign to Interface (Optional)</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. GigabitEthernet0/1 or Ethernet1/1"
+                        value={vlanData.port}
+                        onChange={(e) => setVlanData({ ...vlanData, port: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Port Mode</label>
+                      <select
+                        className="select"
+                        value={vlanData.mode}
+                        onChange={(e) => setVlanData({ ...vlanData, mode: e.target.value })}
+                      >
+                        <option value="access">Access (Single VLAN Endpoint)</option>
+                        <option value="trunk">Trunk (Tagged Uplink)</option>
+                      </select>
+                    </div>
+                    {vlanData.mode === 'trunk' && (
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Allowed VLAN List</label>
+                        <input
+                          className="input"
+                          placeholder="e.g. 10,20,100"
+                          value={vlanData.allowed_vlans}
+                          onChange={(e) => setVlanData({ ...vlanData, allowed_vlans: e.target.value })}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {guidedFeature === 'interface' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Port Name *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. GigabitEthernet0/2"
+                        value={interfaceData.interface_name}
+                        onChange={(e) => setInterfaceData({ ...interfaceData, interface_name: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Description *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. Uplink to Core Router"
+                        value={interfaceData.description}
+                        onChange={(e) => setInterfaceData({ ...interfaceData, description: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Administrative State</label>
+                      <select
+                        className="select"
+                        value={interfaceData.admin_state}
+                        onChange={(e) => setInterfaceData({ ...interfaceData, admin_state: e.target.value })}
+                      >
+                        <option value="no shutdown">Enabled (no shutdown)</option>
+                        <option value="shutdown">Disabled (shutdown)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Speed / Duplex</label>
+                      <select
+                        className="select"
+                        value={interfaceData.speed}
+                        onChange={(e) => setInterfaceData({ ...interfaceData, speed: e.target.value })}
+                      >
+                        <option value="auto">Auto Negotiation</option>
+                        <option value="1000">1 Gbps Full Duplex</option>
+                        <option value="10000">10 Gbps Full Duplex</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {guidedFeature === 'route' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Destination Network IP *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 10.50.0.0"
+                        value={routeData.destination}
+                        onChange={(e) => setRouteData({ ...routeData, destination: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Subnet Mask *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 255.255.255.0"
+                        value={routeData.netmask}
+                        onChange={(e) => setRouteData({ ...routeData, netmask: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Next-Hop Gateway IP *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 10.0.0.254"
+                        value={routeData.next_hop}
+                        onChange={(e) => setRouteData({ ...routeData, next_hop: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Administrative Distance</label>
+                      <input
+                        type="number"
+                        className="input"
+                        placeholder="1"
+                        value={routeData.metric}
+                        onChange={(e) => setRouteData({ ...routeData, metric: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {guidedFeature === 'acl' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Access-List Name *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. RESTRICT_GUEST"
+                        value={aclData.acl_name}
+                        onChange={(e) => setAclData({ ...aclData, acl_name: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Action</label>
+                      <select
+                        className="select"
+                        value={aclData.action}
+                        onChange={(e) => setAclData({ ...aclData, action: e.target.value })}
+                      >
+                        <option value="permit">Permit (Allow Traffic)</option>
+                        <option value="deny">Deny (Block Traffic)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Protocol</label>
+                      <select
+                        className="select"
+                        value={aclData.protocol}
+                        onChange={(e) => setAclData({ ...aclData, protocol: e.target.value })}
+                      >
+                        <option value="ip">IP (All IP Traffic)</option>
+                        <option value="tcp">TCP</option>
+                        <option value="udp">UDP</option>
+                        <option value="icmp">ICMP (Ping)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Destination Port (Optional)</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 443, 80 or any"
+                        value={aclData.port}
+                        onChange={(e) => setAclData({ ...aclData, port: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Source IP / Wildcard</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 10.100.0.0 0.0.0.255 or any"
+                        value={aclData.source}
+                        onChange={(e) => setAclData({ ...aclData, source: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Destination IP / Wildcard</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. any or 10.0.0.0 0.255.255.255"
+                        value={aclData.destination}
+                        onChange={(e) => setAclData({ ...aclData, destination: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {guidedFeature === 'services' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Primary NTP Server *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. pool.ntp.org or 10.0.0.10"
+                        value={servicesData.ntp_primary}
+                        onChange={(e) => setServicesData({ ...servicesData, ntp_primary: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Secondary NTP Server</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. time.google.com"
+                        value={servicesData.ntp_secondary}
+                        onChange={(e) => setServicesData({ ...servicesData, ntp_secondary: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>DNS Nameserver *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 1.1.1.1 or 8.8.8.8"
+                        value={servicesData.dns_primary}
+                        onChange={(e) => setServicesData({ ...servicesData, dns_primary: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Syslog Host IP *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. 10.0.0.20"
+                        value={servicesData.syslog_host}
+                        onChange={(e) => setServicesData({ ...servicesData, syslog_host: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {guidedFeature === 'hostname' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Switch Hostname *</label>
+                      <input
+                        className="input"
+                        placeholder="e.g. sw-core-01"
+                        value={hostnameData.hostname}
+                        onChange={(e) => setHostnameData({ ...hostnameData, hostname: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>MOTD Login Banner Text</label>
+                      <textarea
+                        className="textarea"
+                        rows={3}
+                        placeholder="Authorized personnel only. All access is logged and audited."
+                        value={hostnameData.banner_motd}
+                        onChange={(e) => setHostnameData({ ...hostnameData, banner_motd: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Real-time Generated CLI Commands Live Preview */}
+                <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                  <label style={{ fontSize: '0.75rem', fontWeight: '600', color: '#3b82f6', display: 'block', marginBottom: '6px' }}>
+                    ⚡ Real-time Generated CLI Commands (Preview):
+                  </label>
+                  <pre
+                    style={{
+                      background: 'var(--bg-primary)',
+                      padding: '0.75rem 1rem',
+                      borderRadius: '6px',
+                      color: '#a7f3d0',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '0.825rem',
+                      margin: 0,
+                      whiteSpace: 'pre-wrap',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {generateGuidedCommands()}
+                  </pre>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── Option B: Jinja2 Templates ──────────────────────────── */}
+          {configMode === 'template' && (
             <div>
               <div style={{ marginBottom: '1.5rem' }}>
                 <label style={{ fontSize: '0.875rem', fontWeight: '600', display: 'block', marginBottom: '6px' }}>
@@ -247,7 +801,7 @@ export const ConfigWizardPage = () => {
                 </select>
               </div>
 
-              {/* Dynamic Variables Form based on schema */}
+              {/* Dynamic Variables Form */}
               <div style={{ background: 'var(--bg-input)', padding: '1.25rem', borderRadius: '8px', marginBottom: '1.5rem' }}>
                 <h4 style={{ fontSize: '0.9rem', marginBottom: '0.75rem', color: '#3b82f6' }}>Template Parameters</h4>
                 {selectedTemplate?.variables_schema?.properties ? (
@@ -286,7 +840,10 @@ export const ConfigWizardPage = () => {
                 )}
               </div>
             </div>
-          ) : (
+          )}
+
+          {/* ── Option C: Raw CLI Commands ─────────────────────────── */}
+          {configMode === 'raw' && (
             <div style={{ marginBottom: '1.5rem' }}>
               <label style={{ fontSize: '0.875rem', fontWeight: '600', display: 'block', marginBottom: '6px' }}>
                 Raw Switch Commands (One command per line)
@@ -302,7 +859,7 @@ export const ConfigWizardPage = () => {
             </div>
           )}
 
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '1.5rem' }}>
             <button className="btn btn-secondary" onClick={() => setCurrentStep(1)}>
               <ArrowLeft size={16} /> Back
             </button>
@@ -338,99 +895,81 @@ export const ConfigWizardPage = () => {
             <LiveTerminal output={previewConfig} title="Rendered Configuration Commands" />
           </div>
 
+          <div style={{ background: 'rgba(59, 130, 246, 0.05)', border: '1px solid rgba(59, 130, 246, 0.2)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.85rem' }}>
+            <div style={{ fontWeight: '600', color: '#60a5fa', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <CheckCircle size={16} /> Automated Safety Checklist Enabled
+            </div>
+            <p style={{ color: '#9ca3af', margin: 0 }}>
+              • SSH Pre-change running-config backup saved to database.<br />
+              • Atomic per-device Redis distributed locks will prevent multi-operator collisions.<br />
+              • Automatic rollback scheduled if syntax error occurs.
+            </p>
+          </div>
+
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <button className="btn btn-secondary" onClick={() => setCurrentStep(2)}>
-              <ArrowLeft size={16} /> Back
+              <ArrowLeft size={16} /> Back to Parameters
             </button>
             <button
               className="btn btn-primary"
-              disabled={previewErrors.length > 0}
               onClick={handleExecuteJob}
+              disabled={previewErrors.length > 0 || isExecuting}
+              style={{ background: '#10b981', borderColor: '#10b981' }}
             >
-              <Play size={16} /> Dispatch Configuration to {selectedDeviceIds.length} Switches
+              <Play size={16} /> Commit & Deploy Configuration
             </button>
           </div>
         </div>
       )}
 
-      {/* ── STEP 4: Live Execution Stream ───────────────────────────── */}
+      {/* ── STEP 4: Execution & Live Stream ─────────────────────────── */}
       {currentStep === 4 && (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <div>
-              <h3>Step 4: Live Orchestration Stream</h3>
+              <h3>Step 4: Configuration Job Execution</h3>
               <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
-                Job ID: <span style={{ fontFamily: 'var(--font-mono)', color: '#3b82f6' }}>{activeJob?.job_id}</span>
+                Streaming live execution logs, SSH Netmiko handshakes, and backup captures
               </p>
             </div>
-            <div>
-              <span className={`badge ${activeJob?.status === 'completed' ? 'badge-ok' : activeJob?.status === 'failed' ? 'badge-critical' : 'badge-warning'}`}>
-                {activeJob?.status || 'Processing'}
+            {activeJob && (
+              <span className={`badge ${activeJob.status === 'completed' ? 'badge-ok' : (activeJob.status === 'failed' ? 'badge-crit' : 'badge-warn')}`}>
+                Job {activeJob.status?.toUpperCase()}
               </span>
-            </div>
-          </div>
-
-          {/* Progress Counters */}
-          <div className="stats-grid" style={{ marginBottom: '1.5rem' }}>
-            <div className="stat-card">
-              <div>
-                <div className="stat-val" style={{ color: '#ffffff' }}>{activeJob?.total_devices || selectedDeviceIds.length}</div>
-                <div className="stat-label">Total Targets</div>
-              </div>
-            </div>
-            <div className="stat-card">
-              <div>
-                <div className="stat-val" style={{ color: '#10b981' }}>{activeJob?.success_count || 0}</div>
-                <div className="stat-label">Successful</div>
-              </div>
-            </div>
-            <div className="stat-card">
-              <div>
-                <div className="stat-val" style={{ color: '#ef4444' }}>{activeJob?.failed_count || 0}</div>
-                <div className="stat-label">Failed / Timed Out</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Per-Device Terminal Logs */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
-            {activeJob?.results?.length === 0 ? (
-              <LiveTerminal output="[Celery config queue]: Connecting to switch SSH sockets..." isRunning={isExecuting} />
-            ) : (
-              activeJob?.results?.map((res) => {
-                const targetDev = devices.find((d) => d.id === res.device_id);
-                return (
-                  <div key={res.id}>
-                    <div style={{ fontSize: '0.85rem', fontWeight: '600', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>{targetDev?.hostname || `Device #${res.device_id}`}</span>
-                      <span className={`badge ${res.status === 'success' ? 'badge-ok' : 'badge-critical'}`}>
-                        {res.status}
-                      </span>
-                      {res.execution_duration_ms && (
-                        <span style={{ fontSize: '0.75rem', color: '#9ca3af' }}>{res.execution_duration_ms}ms</span>
-                      )}
-                    </div>
-                    <LiveTerminal output={res.output_log || res.error_message} title={`SSH Output: ${targetDev?.hostname}`} isRunning={false} />
-                  </div>
-                );
-              })
             )}
           </div>
 
-          {!isExecuting && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  setCurrentStep(1);
-                  setSelectedDeviceIds([]);
-                  setActiveJob(null);
-                }}
-              >
-                Start New Configuration Job
-              </button>
+          <div style={{ marginBottom: '1.5rem' }}>
+            <LiveTerminal
+              output={activeJob?.log_output || (isExecuting ? 'Connecting to devices and locking configuration sessions...\n' : 'Job awaiting queue...')}
+              title={`Live Job Output — ID: ${activeJob?.job_id || 'Queued'}`}
+            />
+          </div>
+
+          {activeJob?.status === 'completed' && (
+            <div style={{ background: 'var(--status-ok-bg)', border: '1px solid var(--status-ok)', padding: '1rem', borderRadius: '8px', color: '#34d399', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <CheckCircle size={20} /> All configurations successfully pushed and verified! Pre-change backups are stored in the archive.
             </div>
           )}
+
+          {activeJob?.status === 'failed' && (
+            <div style={{ background: 'var(--status-critical-bg)', border: '1px solid var(--status-critical)', padding: '1rem', borderRadius: '8px', color: '#f87171', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <AlertTriangle size={20} /> Execution encountered errors. Check device logs above.
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                setCurrentStep(1);
+                setSelectedDeviceIds([]);
+                setActiveJob(null);
+              }}
+            >
+              Start New Configuration
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_user, get_db, require_role
+from app.api.deps import get_db, require_role
 from app.config import get_settings
 from app.core.logging import get_logger
 from app.models.alert import AlertHistory
@@ -60,12 +60,19 @@ async def verify_webhook_secret(
         )
 
 
+class DispatchTicketNotificationRequest(BaseModel):
+    ticket_id: int
+    recipient_phone: str | None = None
+    engineer_id: int | None = None
+    custom_note: str | None = None
+
+
 # ── Status & QR Code Pairing ─────────────────────────────────────
 @router.get("/status")
 async def get_whatsapp_status(
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
-    """Check WhatsApp gateway connection state."""
+    """Check WhatsApp gateway connection state (Admin only)."""
     client = EvolutionAPIClient()
     status_data = await client.get_connection_status()
     return status_data
@@ -73,9 +80,9 @@ async def get_whatsapp_status(
 
 @router.get("/qr-code")
 async def get_whatsapp_qr_code(
-    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
-    """Retrieve WhatsApp Web pairing QR code."""
+    """Retrieve WhatsApp Web pairing QR code (Admin only)."""
     client = EvolutionAPIClient()
     qr_data = await client.get_qr_code()
     return qr_data
@@ -84,9 +91,9 @@ async def get_whatsapp_qr_code(
 @router.post("/test")
 async def send_test_notification(
     payload: TestNotificationRequest,
-    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
-    """Send a test WhatsApp message to verify gateway connectivity."""
+    """Send a test WhatsApp message to verify gateway connectivity (Admin only)."""
     client = EvolutionAPIClient()
     try:
         res = await client.send_text(payload.phone, payload.message)
@@ -95,6 +102,76 @@ async def send_test_notification(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed sending test notification: {exc}",
+        )
+
+
+@router.post("/dispatch-ticket")
+async def dispatch_ticket_alert(
+    payload: DispatchTicketNotificationRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Manually dispatch a structured WhatsApp incident card to an engineer or phone number (Admin only)."""
+    # 1. Fetch ticket
+    stmt = (
+        select(Ticket)
+        .where(Ticket.id == payload.ticket_id)
+        .options(selectinload(Ticket.alert), selectinload(Ticket.device))
+    )
+    ticket = await db.scalar(stmt)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+
+    # 2. Determine recipient phone
+    target_phone = payload.recipient_phone
+    engineer_name = None
+    if payload.engineer_id:
+        engineer = await db.scalar(select(Engineer).where(Engineer.id == payload.engineer_id))
+        if engineer:
+            target_phone = engineer.phone
+            engineer_name = engineer.name
+
+    if not target_phone or not target_phone.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Recipient phone number or Engineer selection is required",
+        )
+
+    # 3. Format message
+    message = EvolutionAPIClient.format_ticket_message(
+        ticket=ticket,
+        alert=ticket.alert,
+        device=ticket.device,
+        engineer_name=engineer_name,
+    )
+    if payload.custom_note and payload.custom_note.strip():
+        message += f"\n\n💬 *Admin Note:* {payload.custom_note.strip()}"
+
+    # 4. Dispatch via Evolution API
+    client = EvolutionAPIClient()
+    try:
+        res = await client.send_text(target_phone, message)
+
+        # 5. Add audit comment to ticket
+        comment = TicketComment(
+            ticket_id=ticket.id,
+            author_email=current_user.email,
+            comment=f"📱 Manual WhatsApp incident card dispatched to {target_phone}",
+            is_internal=True,
+        )
+        db.add(comment)
+        await db.commit()
+
+        return {
+            "status": "sent",
+            "ticket_number": ticket.ticket_number,
+            "recipient": target_phone,
+            "response": res,
+        }
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed dispatching WhatsApp ticket alert: {exc}",
         )
 
 

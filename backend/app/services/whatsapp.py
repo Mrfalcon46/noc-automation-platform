@@ -132,8 +132,38 @@ class EvolutionAPIClient:
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.get(url, headers=self.headers)
-                response.raise_for_status()
-                return response.json()
+                if response.status_code == 404:
+                    # Auto-provision instance if it does not exist yet
+                    create_url = f"{self.base_url}/instance/create"
+                    create_resp = await client.post(
+                        create_url,
+                        headers=self.headers,
+                        json={"instanceName": self.instance, "qrcode": True, "integration": "WHATSAPP-BAILEYS"},
+                    )
+                    if create_resp.status_code in (200, 201):
+                        data = create_resp.json()
+                    else:
+                        response = await client.get(url, headers=self.headers)
+                        response.raise_for_status()
+                        data = response.json()
+                else:
+                    response.raise_for_status()
+                    data = response.json()
+
+                # Normalize base64 image data
+                raw_base64 = data.get("base64") or (data.get("qrcode", {}) if isinstance(data.get("qrcode"), dict) else {}).get("base64")
+                pairing_code = data.get("pairingCode") or data.get("code")
+
+                if raw_base64 and not raw_base64.startswith("data:image/"):
+                    raw_base64 = f"data:image/png;base64,{raw_base64}"
+
+                return {
+                    "status": "success",
+                    "base64": raw_base64,
+                    "pairingCode": pairing_code,
+                    "code": data.get("code") or pairing_code,
+                    "raw": data,
+                }
         except Exception as exc:
             logger.error(f"Failed retrieving QR code: {exc}")
             return {"status": "error", "error": str(exc)}

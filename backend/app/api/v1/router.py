@@ -11,6 +11,7 @@ from app.api.v1.credentials import router as credentials_router
 from app.api.v1.devices import router as devices_router
 from app.api.v1.engineers import router as engineers_router
 from app.api.v1.health import router as health_router
+from app.api.v1.librenms import router as librenms_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.templates import router as templates_router
 from app.api.v1.tickets import router as tickets_router
@@ -26,6 +27,9 @@ api_v1_router.include_router(auth_router, prefix="/auth", tags=["Authentication"
 # ── Alerts & Network Devices (Module 3) ──────────────────────────
 api_v1_router.include_router(alerts_router, prefix="/alerts", tags=["Alerts"])
 api_v1_router.include_router(devices_router, prefix="/devices", tags=["Devices"])
+
+# ── LibreNMS Integration ─────────────────────────────────────────
+api_v1_router.include_router(librenms_router, prefix="/librenms", tags=["LibreNMS"])
 
 # ── Tickets & Engineers (Module 4) ───────────────────────────────
 api_v1_router.include_router(tickets_router, prefix="/tickets", tags=["Tickets"])
