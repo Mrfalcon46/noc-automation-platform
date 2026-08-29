@@ -41,7 +41,6 @@ An enterprise-grade, automated Network Operations Center (NOC) platform that int
 * **Automated Ticketing & Engineer Assignment**: Priority escalation (P1/P2/P3), skill/vendor/site rule matching, on-call fallback, and workload balancing.
 * **WhatsApp Notification Gateway (Option 1 - Self-Hosted Evolution API)**: Structured Markdown incident notification cards with 2-way interactive commands (`ACK <TICKET>`, `PROG <TICKET>`, `RESOLVE <TICKET>`).
 * **Modern Dark-Mode Frontend**: Glassmorphism aesthetic, live terminal log streaming, and 4-step configuration push wizard.
-* **Virtual Switch Simulation Lab**: 3-switch FRRouting spine-leaf topology in Docker (`sw-spine-01`, `sw-leaf-01`, `sw-leaf-02`) for zero-hardware testing.
 
 ---
 
@@ -115,19 +114,6 @@ INITIAL_ADMIN_PASSWORD="YourStrongP@ssw0rd!"
 | **Token revocation** | `POST /api/v1/auth/logout` bumps the user's `token_version`, instantly invalidating every issued JWT. |
 | **Encrypted credential vault** | Admin-only CRUD at `/api/v1/credentials`; secrets Fernet-encrypted at rest and never returned by the API. |
 | **Security headers** | Nginx adds CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy and Permissions-Policy. |
-
----
-
-## 🔬 Virtual Switch Lab (Containerlab / FRR)
-
-To test configuration automation against virtual switches locally:
-```bash
-# 1. Start virtual switch topology
-docker compose -f lab/docker-compose.lab.yml up -d
-
-# 2. Seed virtual switches into platform inventory
-python lab/seed_lab_devices.py
-```
 
 ---
 
