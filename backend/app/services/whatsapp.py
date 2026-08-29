@@ -7,6 +7,7 @@ Connects to the local Evolution API container to:
   - Provide sync (Celery) and async (FastAPI) message dispatching
 """
 
+import asyncio
 import re
 from typing import Any
 
@@ -192,6 +193,29 @@ class EvolutionAPIClient:
                     if raw_code and "@" in str(raw_code):
                         code_str = str(raw_code)
 
+                # If neither base64 nor code was returned and instance is not open,
+                # the instance's QR limit was reached or session was disconnected.
+                # Auto-restart the instance to force Baileys to emit a fresh QR socket!
+                if not raw_base64 and not code_str:
+                    instance_state = (data.get("instance") or {}).get("state") if isinstance(data, dict) else None
+                    if instance_state != "open":
+                        logger.info(f"Instance '{self.instance}' has no active QR. Restarting instance to force fresh QR code...")
+                        restart_url = f"{self.base_url}/instance/restart/{self.instance}"
+                        try:
+                            await client.post(restart_url, headers=self.headers)
+                            await asyncio.sleep(2.0)
+                            retry_resp = await client.get(connect_url, headers=self.headers)
+                            if retry_resp.status_code == 200:
+                                retry_data = retry_resp.json()
+                                if isinstance(retry_data, dict):
+                                    raw_base64 = retry_data.get("base64") or (retry_data.get("qrcode") or {}).get("base64")
+                                    pairing_code = pairing_code or retry_data.get("pairingCode") or (retry_data.get("qrcode") or {}).get("pairingCode")
+                                    raw_code = retry_data.get("code") or (retry_data.get("qrcode") or {}).get("code")
+                                    if raw_code and "@" in str(raw_code):
+                                        code_str = str(raw_code)
+                        except Exception as restart_err:
+                            logger.warning(f"Auto-restart instance failed: {restart_err}")
+
                 if raw_base64 and isinstance(raw_base64, str) and not raw_base64.startswith("data:image/"):
                     raw_base64 = f"data:image/png;base64,{raw_base64}"
 
@@ -209,6 +233,47 @@ class EvolutionAPIClient:
                 "error": str(exc),
                 "detail": f"Could not connect to WhatsApp gateway at {self.base_url}. Ensure the whatsapp-gateway container is running.",
             }
+
+    async def reset_session(self) -> dict[str, Any]:
+        """Reset or recreate the WhatsApp instance to unblock stuck sessions."""
+        if not self.base_url or not self.api_key:
+            return {"status": "error", "message": "Evolution API not configured"}
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                logout_url = f"{self.base_url}/instance/logout/{self.instance}"
+                delete_url = f"{self.base_url}/instance/delete/{self.instance}"
+                create_url = f"{self.base_url}/instance/create"
+
+                # 1. Logout
+                try:
+                    await client.delete(logout_url, headers=self.headers)
+                except Exception:
+                    pass
+
+                # 2. Delete
+                try:
+                    await client.delete(delete_url, headers=self.headers)
+                except Exception:
+                    pass
+
+                await asyncio.sleep(1.0)
+
+                # 3. Create fresh instance
+                create_resp = await client.post(
+                    create_url,
+                    headers=self.headers,
+                    json={
+                        "instanceName": self.instance,
+                        "qrcode": True,
+                        "integration": "WHATSAPP-BAILEYS",
+                    },
+                )
+                logger.info(f"Re-created instance '{self.instance}': status={create_resp.status_code}")
+                return {"status": "success", "message": "WhatsApp session cleanly reset. Ready for fresh pairing."}
+        except Exception as exc:
+            logger.warning(f"Failed to reset WhatsApp session: {exc}")
+            return {"status": "error", "message": str(exc)}
 
     # ── Sync Methods (Celery Prefork Worker path) ────────────────
     def sync_send_text(self, phone: str, message: str) -> dict[str, Any]:

@@ -78,6 +78,15 @@ async def get_whatsapp_status(
     return status_data
 
 
+@router.post("/reset-session")
+async def reset_whatsapp_session(
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Reset or recreate the WhatsApp instance to unblock stuck sessions (Admin only)."""
+    client = EvolutionAPIClient()
+    return await client.reset_session()
+
+
 @router.get("/qr-code")
 async def get_whatsapp_qr_code(
     phone: str | None = Query(None, description="Optional phone number for numeric pairing code"),

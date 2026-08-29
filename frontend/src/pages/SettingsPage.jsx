@@ -50,6 +50,28 @@ export const SettingsPage = () => {
   const [fetchingPairingCode, setFetchingPairingCode] = useState(false);
   const [phonePairingCode, setPhonePairingCode] = useState(null);
   const [activeTab, setActiveTab] = useState('qr'); // 'qr' or 'phone'
+  const [resetting, setResetting] = useState(false);
+
+  const handleResetSession = async () => {
+    if (!window.confirm('Reset WhatsApp session? This recreates the instance in Evolution API to unblock any stuck sessions and issue a fresh pairing QR code.')) {
+      return;
+    }
+    setResetting(true);
+    setQrError(null);
+    setQrDataUrl('');
+    setPhonePairingCode(null);
+    try {
+      await notificationsApi.resetSession();
+      await fetchStatus();
+      if (activeTab === 'qr') {
+        await fetchQrCode();
+      }
+    } catch (err) {
+      setQrError(err.response?.data?.detail || err.message || 'Failed resetting WhatsApp session.');
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const fetchStatus = async () => {
     setLoading(true);
@@ -273,11 +295,24 @@ export const SettingsPage = () => {
               <span style={{ color: '#9ca3af' }}>Instance Name:</span>
               <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '600' }}>{statusData.instance || 'noc-alerts'}</span>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
               <span style={{ color: '#9ca3af' }}>Session State:</span>
-              <span style={{ textTransform: 'uppercase', fontWeight: '600', color: statusData.state === 'open' ? '#34d399' : '#f87171' }}>
-                {statusData.state}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ textTransform: 'uppercase', fontWeight: '600', color: statusData.state === 'open' ? '#34d399' : '#f87171' }}>
+                  {statusData.state}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.72rem', padding: '0.2rem 0.6rem', height: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  onClick={handleResetSession}
+                  disabled={resetting}
+                  title="Unblock stuck session and regenerate fresh QR code"
+                >
+                  <RefreshCw size={12} className={resetting ? 'animate-spin' : ''} />
+                  <span>{resetting ? 'Resetting...' : 'Reset Session'}</span>
+                </button>
+              </div>
             </div>
             {statusData.error && (
               <div style={{ padding: '0.5rem 0.75rem', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '6px', color: '#fca5a5', fontSize: '0.75rem', wordBreak: 'break-word' }}>
@@ -381,14 +416,26 @@ export const SettingsPage = () => {
               {phonePairingCode && (
                 <div style={{ padding: '1.25rem', background: '#0b141a', border: '1px solid #10b981', borderRadius: '8px', textAlign: 'center' }}>
                   <div style={{ color: '#9ca3af', fontSize: '0.8rem', marginBottom: '6px' }}>
-                    Your WhatsApp Pairing Code:
+                    Your WhatsApp 8-Digit Pairing Code:
                   </div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '1.75rem', fontWeight: '800', color: '#34d399', letterSpacing: '4px' }}>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '2rem', fontWeight: '800', color: '#34d399', letterSpacing: '6px' }}>
                     {phonePairingCode}
                   </div>
-                  <div style={{ color: '#d1d5db', fontSize: '0.78rem', marginTop: '10px', lineHeight: 1.4 }}>
-                    👉 On your phone, tap <strong>"Link with phone number instead"</strong> (at the bottom of your screen) and enter this code!
+                  <div style={{ color: '#d1d5db', fontSize: '0.82rem', marginTop: '12px', lineHeight: 1.5, background: 'rgba(255,255,255,0.05)', padding: '0.75rem', borderRadius: '6px', textAlign: 'left' }}>
+                    <strong>📱 How to link on your mobile:</strong><br />
+                    1. In WhatsApp, tap <strong>"Link with phone number instead"</strong> (at the bottom of your screen).<br />
+                    2. Type your phone number, then enter this 8-character code: <strong style={{ color: '#34d399' }}>{phonePairingCode}</strong>.<br />
+                    3. WhatsApp connects immediately! (A pairing code is 8 digits/letters and valid for ~60 seconds).
                   </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ marginTop: '10px', fontSize: '0.75rem', padding: '0.35rem 0.75rem' }}
+                    onClick={handleGetPhonePairingCode}
+                    disabled={fetchingPairingCode}
+                  >
+                    🔄 Request Another Code
+                  </button>
                 </div>
               )}
             </div>
