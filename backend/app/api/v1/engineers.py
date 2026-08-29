@@ -17,14 +17,17 @@ Engineers, Sites, and Assignment Rules REST API Endpoints.
 
 import csv
 import io
+import secrets as crypto_secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_role
+from app.core.security import hash_password
 from app.models.engineer import AssignmentRule, Engineer, Site
+from app.models.ticket import TicketAssignment
 from app.models.user import User, UserRole
 from app.schemas.engineer import (
     AssignmentRuleCreate,
@@ -168,7 +171,7 @@ async def create_engineer(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
-    """Onboard a new engineer to the roster."""
+    """Onboard a new engineer to the roster and automatically provision their system login credentials."""
     existing = await db.scalar(select(Engineer).where(Engineer.email == payload.email))
     if existing:
         raise HTTPException(
@@ -176,11 +179,47 @@ async def create_engineer(
             detail=f"An engineer with email '{payload.email}' already exists",
         )
 
-    engineer = Engineer(**payload.model_dump())
+    # 1. Determine role and password
+    plain_password = payload.password
+    if not plain_password or not plain_password.strip():
+        # Generate random secure 12-char password
+        plain_password = "Noc!" + crypto_secrets.token_urlsafe(8)
+
+    user_role = UserRole.ENGINEER
+    try:
+        user_role = UserRole(payload.role.lower())
+    except ValueError:
+        user_role = UserRole.ENGINEER
+
+    # 2. Provision or update User login account
+    user = await db.scalar(select(User).where(User.email == payload.email))
+    if not user:
+        user = User(
+            email=payload.email,
+            full_name=payload.name,
+            hashed_password=hash_password(plain_password),
+            role=user_role,
+            is_active=True,
+        )
+        db.add(user)
+    else:
+        user.role = user_role
+        user.hashed_password = hash_password(plain_password)
+        user.is_active = True
+        user.token_version += 1
+
+    # 3. Create Engineer in roster
+    engineer_data = payload.model_dump(exclude={"role", "password"})
+    engineer = Engineer(**engineer_data)
     db.add(engineer)
     await db.flush()
     await db.refresh(engineer)
-    return engineer
+
+    # Prepare response with role and generated password
+    response_data = EngineerResponse.model_validate(engineer)
+    response_data.role = user_role.value
+    response_data.generated_password = plain_password
+    return response_data
 
 
 @router.get("/{engineer_id}", response_model=EngineerResponse)
@@ -216,19 +255,42 @@ async def update_engineer(
     return engineer
 
 
-@router.delete("/{engineer_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{engineer_id}")
 async def delete_engineer(
     engineer_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
-    """Remove an engineer from the roster (Admin only)."""
+    """Remove an engineer from the roster and safely cleanup all relations (Admin only)."""
     engineer = await db.scalar(select(Engineer).where(Engineer.id == engineer_id))
     if not engineer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engineer not found")
 
+    eng_email = engineer.email
+    eng_name = engineer.name
+
+    # 1. Nullify target_engineer_id on any assignment rules referencing this engineer
+    await db.execute(
+        update(AssignmentRule)
+        .where(AssignmentRule.target_engineer_id == engineer_id)
+        .values(target_engineer_id=None)
+    )
+
+    # 2. Delete any ticket assignments pointing to this engineer
+    await db.execute(
+        delete(TicketAssignment).where(TicketAssignment.engineer_id == engineer_id)
+    )
+
+    # 3. Delete engineer record
     await db.delete(engineer)
-    await db.flush()
+
+    # 4. Remove associated User account (if not currently logged in user)
+    associated_user = await db.scalar(select(User).where(User.email == eng_email))
+    if associated_user and associated_user.id != current_user.id:
+        await db.delete(associated_user)
+
+    await db.commit()
+    return {"status": "success", "message": f"Engineer '{eng_name}' ({eng_email}) removed successfully"}
 
 
 @router.post("/import-csv")

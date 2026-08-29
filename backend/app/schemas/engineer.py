@@ -44,7 +44,8 @@ class EngineerBase(BaseModel):
 
 
 class EngineerCreate(EngineerBase):
-    pass
+    role: str = Field("engineer", description="System user role: admin, engineer, or viewer")
+    password: str | None = Field(None, description="Custom login password (auto-generated if omitted)")
 
 
 class EngineerUpdate(BaseModel):
@@ -62,6 +63,8 @@ class EngineerResponse(EngineerBase):
     id: int
     created_at: datetime
     updated_at: datetime
+    role: str | None = "engineer"
+    generated_password: str | None = None
 
     model_config = {"from_attributes": True}
 

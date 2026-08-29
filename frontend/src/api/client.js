@@ -137,6 +137,7 @@ export const authApi = {
   me: () => api.get('/auth/me'),
   listUsers: () => api.get('/auth/users'),
   updatePassword: (userId, password) => api.put(`/auth/users/${userId}/password`, { password }),
+  setPassword: (email, password, role = 'engineer') => api.post('/auth/set-password', { email, password, role }),
 };
 
 export const alertsApi = {

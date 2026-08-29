@@ -203,3 +203,48 @@ async def update_user_password(
     await db.flush()
     return MessageResponse(message=f"Password for user '{user.email}' updated successfully")
 
+
+class SetUserPasswordRequest(BaseModel):
+    email: str = Field(..., max_length=255)
+    password: str = Field(..., min_length=8, max_length=72)
+    role: str = Field("engineer")
+
+
+@router.post("/set-password", response_model=MessageResponse)
+async def set_user_password(
+    payload: SetUserPasswordRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Reset password or automatically provision user account if it does not exist yet (Admin only)."""
+    if not any(ch.isalpha() for ch in payload.password) or not any(ch.isdigit() for ch in payload.password):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Password must contain at least one letter and one digit",
+        )
+
+    user = await db.scalar(select(User).where(User.email == payload.email))
+    if not user:
+        user_role = UserRole.ENGINEER
+        try:
+            user_role = UserRole(payload.role.lower())
+        except ValueError:
+            user_role = UserRole.ENGINEER
+
+        user = User(
+            email=payload.email,
+            full_name=payload.email.split("@")[0],
+            hashed_password=hash_password(payload.password),
+            role=user_role,
+            is_active=True,
+        )
+        db.add(user)
+        await db.flush()
+        return MessageResponse(message=f"Created user login for '{user.email}' and set password")
+
+    user.hashed_password = hash_password(payload.password)
+    user.token_version += 1
+    await db.flush()
+    return MessageResponse(message=f"Password for '{user.email}' updated successfully")
+
+

@@ -74,8 +74,8 @@ class Engineer(Base):
 
     # Relationships
     site: Mapped[Site | None] = relationship("Site", back_populates="engineers")
-    ticket_assignments = relationship("TicketAssignment", back_populates="engineer")
-    assigned_rules = relationship("AssignmentRule", back_populates="target_engineer")
+    ticket_assignments = relationship("TicketAssignment", back_populates="engineer", cascade="all, delete-orphan", passive_deletes=True)
+    assigned_rules = relationship("AssignmentRule", back_populates="target_engineer", passive_deletes=True)
 
     def __repr__(self) -> str:
         return f"<Engineer(id={self.id}, name='{self.name}', tier={self.tier}, on_call={self.is_on_call})>"
