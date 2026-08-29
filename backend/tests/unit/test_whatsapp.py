@@ -64,3 +64,39 @@ async def test_send_text_async_success():
     res = await client.send_text("+15551234567", "Test alert")
     assert res["status"] == "SUCCESS"
     assert mock_route.called
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_get_qr_code_with_auto_provisioning():
+    client = EvolutionAPIClient(
+        base_url="http://evolution-api:8080",
+        api_key="test-key",
+        instance_name="noc-alerts",
+    )
+
+    # Initial connect returns 400 (instance not created)
+    respx.get("http://evolution-api:8080/instance/connect/noc-alerts").respond(
+        status_code=400,
+        json={"status": 400, "error": "Bad Request", "response": {"message": ["The instance does not exist"]}},
+    )
+
+    # Auto-provision call returns 201 with QR code
+    respx.post("http://evolution-api:8080/instance/create").respond(
+        status_code=201,
+        json={
+            "instance": {"instanceName": "noc-alerts"},
+            "qrcode": {
+                "base64": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+                "code": "2@mockBaileysCode",
+                "pairingCode": "8821-4920",
+            },
+        },
+    )
+
+    res = await client.get_qr_code()
+    assert res["status"] == "success"
+    assert "data:image/png;base64" in res["base64"]
+    assert res["pairingCode"] == "8821-4920"
+    assert res["code"] == "2@mockBaileysCode"
+

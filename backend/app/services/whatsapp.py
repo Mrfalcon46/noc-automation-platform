@@ -42,6 +42,8 @@ class EvolutionAPIClient:
         self.instance = instance_name or settings.EVOLUTION_INSTANCE_NAME
         self.headers = {
             "apikey": self.api_key,
+            "apiKey": self.api_key,
+            "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
             "User-Agent": "NOC-Automation-Platform/1.0",
         }
@@ -106,17 +108,16 @@ class EvolutionAPIClient:
     async def get_connection_status(self) -> dict[str, Any]:
         """Check instance connection state (open, connecting, close)."""
         if not self.base_url or not self.api_key:
-            return {"state": "disconnected", "instance": self.instance}
+            return {"state": "disconnected", "instance": self.instance, "error": "Evolution API not configured"}
 
         url = f"{self.base_url}/instance/connectionState/{self.instance}"
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 response = await client.get(url, headers=self.headers)
-                if response.status_code == 404:
+                if response.status_code in (400, 404):
                     return {"state": "not_created", "instance": self.instance}
                 response.raise_for_status()
                 data = response.json()
-                # Returns {"instance": {"instanceName": "...", "state": "open"}}
                 instance_info = data.get("instance", {})
                 return {"state": instance_info.get("state", "disconnected"), "instance": self.instance}
         except Exception as exc:
@@ -126,47 +127,79 @@ class EvolutionAPIClient:
     async def get_qr_code(self) -> dict[str, Any]:
         """Retrieve QR code string/base64 to pair WhatsApp session."""
         if not self.base_url or not self.api_key:
-            return {"status": "error", "message": "Evolution API not configured"}
+            return {
+                "status": "error",
+                "message": "Evolution API is not configured. Please set EVOLUTION_API_URL and EVOLUTION_API_KEY.",
+            }
 
-        url = f"{self.base_url}/instance/connect/{self.instance}"
+        connect_url = f"{self.base_url}/instance/connect/{self.instance}"
+        create_url = f"{self.base_url}/instance/create"
+
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(url, headers=self.headers)
-                if response.status_code == 404:
-                    # Auto-provision instance if it does not exist yet
-                    create_url = f"{self.base_url}/instance/create"
+                response = await client.get(connect_url, headers=self.headers)
+
+                # If instance does not exist (400 or 404), provision it
+                if response.status_code in (400, 404):
+                    logger.info(f"Instance '{self.instance}' not found. Auto-provisioning via Evolution API...")
                     create_resp = await client.post(
                         create_url,
                         headers=self.headers,
-                        json={"instanceName": self.instance, "qrcode": True, "integration": "WHATSAPP-BAILEYS"},
+                        json={
+                            "instanceName": self.instance,
+                            "qrcode": True,
+                            "integration": "WHATSAPP-BAILEYS",
+                        },
                     )
                     if create_resp.status_code in (200, 201):
                         data = create_resp.json()
                     else:
-                        response = await client.get(url, headers=self.headers)
+                        logger.warning(f"Instance creation returned status {create_resp.status_code}: {create_resp.text}")
+                        # Retry connect after creation
+                        response = await client.get(connect_url, headers=self.headers)
                         response.raise_for_status()
                         data = response.json()
                 else:
                     response.raise_for_status()
                     data = response.json()
 
-                # Normalize base64 image data
-                raw_base64 = data.get("base64") or (data.get("qrcode", {}) if isinstance(data.get("qrcode"), dict) else {}).get("base64")
-                pairing_code = data.get("pairingCode") or data.get("code")
+                # Extract base64, pairing code, and raw code string from various Evolution versions
+                raw_base64 = None
+                pairing_code = None
+                code_str = None
 
-                if raw_base64 and not raw_base64.startswith("data:image/"):
+                if isinstance(data, dict):
+                    raw_base64 = data.get("base64")
+                    if not raw_base64 and isinstance(data.get("qrcode"), dict):
+                        raw_base64 = data["qrcode"].get("base64")
+                        pairing_code = data["qrcode"].get("pairingCode") or data["qrcode"].get("code")
+                        code_str = data["qrcode"].get("code")
+
+                    if not raw_base64 and isinstance(data.get("instance"), dict):
+                        raw_base64 = data["instance"].get("qrcode")
+
+                    if not pairing_code:
+                        pairing_code = data.get("pairingCode") or data.get("code")
+                    if not code_str:
+                        code_str = data.get("code") or pairing_code
+
+                if raw_base64 and isinstance(raw_base64, str) and not raw_base64.startswith("data:image/"):
                     raw_base64 = f"data:image/png;base64,{raw_base64}"
 
                 return {
                     "status": "success",
                     "base64": raw_base64,
                     "pairingCode": pairing_code,
-                    "code": data.get("code") or pairing_code,
+                    "code": code_str,
                     "raw": data,
                 }
         except Exception as exc:
-            logger.error(f"Failed retrieving QR code: {exc}")
-            return {"status": "error", "error": str(exc)}
+            logger.error(f"Failed retrieving QR code from Evolution API ({connect_url}): {exc}")
+            return {
+                "status": "error",
+                "error": str(exc),
+                "detail": f"Could not connect to WhatsApp gateway at {self.base_url}. Ensure the whatsapp-gateway container is running.",
+            }
 
     # ── Sync Methods (Celery Prefork Worker path) ────────────────
     def sync_send_text(self, phone: str, message: str) -> dict[str, Any]:

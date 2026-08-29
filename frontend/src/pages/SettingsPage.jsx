@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { notificationsApi, ticketsApi, engineersApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -23,6 +24,8 @@ export const SettingsPage = () => {
 
   const [statusData, setStatusData] = useState({ state: 'checking', instance: '' });
   const [qrCodeData, setQrCodeData] = useState(null);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrError, setQrError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [fetchingQr, setFetchingQr] = useState(false);
 
@@ -48,8 +51,8 @@ export const SettingsPage = () => {
     try {
       const res = await notificationsApi.getStatus();
       setStatusData(res.data || { state: 'disconnected' });
-    } catch {
-      setStatusData({ state: 'disconnected', instance: 'noc-alerts' });
+    } catch (err) {
+      setStatusData({ state: 'error', error: err.message });
     } finally {
       setLoading(false);
     }
@@ -61,25 +64,26 @@ export const SettingsPage = () => {
         ticketsApi.list({ limit: 50 }),
         engineersApi.list(),
       ]);
-
-      const allTickets = Array.isArray(ticketsRes.data) ? ticketsRes.data : (ticketsRes.data?.items || []);
-      // Filter active open/acknowledged tickets
-      const openTickets = allTickets.filter((t) => t.status !== 'resolved' && t.status !== 'closed');
-      setActiveTickets(openTickets);
-      if (openTickets.length > 0 && !selectedTicketId) {
-        setSelectedTicketId(openTickets[0].id);
+      const ticketList = Array.isArray(ticketsRes.data)
+        ? ticketsRes.data
+        : (ticketsRes.data?.items || []);
+      const unresolved = ticketList.filter(
+        (t) => t.status !== 'resolved' && t.status !== 'closed'
+      );
+      setActiveTickets(unresolved);
+      if (unresolved.length > 0) {
+        setSelectedTicketId(String(unresolved[0].id));
       }
 
-      const engList = Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []);
+      const engList = Array.isArray(engRes.data)
+        ? engRes.data
+        : (engRes.data?.items || []);
       setEngineers(engList);
-      const onCall = engList.find((e) => e.is_on_call);
-      if (onCall) {
-        setSelectedEngineerId(onCall.id);
-      } else if (engList.length > 0) {
-        setSelectedEngineerId(engList[0].id);
+      if (engList.length > 0) {
+        setSelectedEngineerId(String(engList[0].id));
       }
     } catch (err) {
-      console.error('Failed fetching tickets/engineers for dispatcher', err);
+      console.error('Failed loading active tickets/engineers', err);
     }
   };
 
@@ -92,9 +96,31 @@ export const SettingsPage = () => {
 
   const fetchQrCode = async () => {
     setFetchingQr(true);
+    setQrError(null);
+    setQrDataUrl('');
     try {
       const res = await notificationsApi.getQrCode();
-      setQrCodeData(res.data);
+      const data = res.data || {};
+      setQrCodeData(data);
+
+      if (data.status === 'error') {
+        setQrError(data.detail || data.error || data.message || 'Evolution API gateway returned an error.');
+        return;
+      }
+
+      if (data.base64) {
+        setQrDataUrl(data.base64);
+      } else if (data.code || data.pairingCode) {
+        const codeToRender = data.code || data.pairingCode;
+        const generatedUrl = await QRCode.toDataURL(codeToRender, {
+          width: 260,
+          margin: 2,
+          color: { dark: '#000000', light: '#ffffff' },
+        });
+        setQrDataUrl(generatedUrl);
+      } else {
+        setQrError('No QR code returned. WhatsApp session may already be connected or initializing.');
+      }
 
       // Start status polling while scanning
       const pollTimer = setInterval(async () => {
@@ -103,15 +129,15 @@ export const SettingsPage = () => {
           if (pollRes.data?.state === 'open') {
             setStatusData(pollRes.data);
             setQrCodeData(null);
+            setQrDataUrl('');
             clearInterval(pollTimer);
           }
         } catch {}
       }, 4000);
 
-      // Auto stop polling after 2 minutes
       setTimeout(() => clearInterval(pollTimer), 120000);
     } catch (err) {
-      alert('Failed to retrieve QR code: ' + (err.response?.data?.detail || err.message));
+      setQrError(err.response?.data?.detail || err.message || 'Failed connecting to WhatsApp gateway');
     } finally {
       setFetchingQr(false);
     }
@@ -239,25 +265,37 @@ export const SettingsPage = () => {
             <span>{fetchingQr ? 'Generating QR Code...' : 'Scan Pairing QR Code'}</span>
           </button>
 
-          {/* QR Code display */}
-          {qrCodeData && (
-            <div style={{ marginTop: '1.5rem', textAlign: 'center', background: '#ffffff', padding: '1.5rem', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.3)' }}>
-              {qrCodeData.base64 ? (
-                <img
-                  src={qrCodeData.base64}
-                  alt="WhatsApp Pairing QR Code"
-                  style={{ maxWidth: '240px', width: '100%', height: 'auto', margin: '0 auto', display: 'block', imageRendering: 'pixelated' }}
-                />
-              ) : (
-                <div style={{ color: '#111827', fontFamily: 'var(--font-mono)', fontSize: '1rem', padding: '1rem' }}>
-                  Pairing Code: <strong>{qrCodeData.pairingCode || qrCodeData.code || 'Generating...'}</strong>
+          {/* QR Code and Diagnostic Display */}
+          {qrError && (
+            <div style={{ marginTop: '1.25rem', padding: '1rem', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid #ef4444', borderRadius: '8px', color: '#f87171', fontSize: '0.82rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '600', marginBottom: '4px' }}>
+                <AlertTriangle size={16} /> Gateway Communication Alert
+              </div>
+              <p style={{ margin: 0, lineHeight: 1.4 }}>{qrError}</p>
+              <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#9ca3af' }}>
+                Tip: Run <code style={{ color: '#ffffff' }}>docker compose up -d whatsapp-gateway</code> on your server to verify the Evolution API container is running.
+              </div>
+            </div>
+          )}
+
+          {qrDataUrl && (
+            <div style={{ marginTop: '1.5rem', textAlign: 'center', background: '#ffffff', padding: '1.5rem', borderRadius: '12px', boxShadow: '0 8px 24px rgba(0,0,0,0.4)', border: '2px solid #22c55e' }}>
+              <img
+                src={qrDataUrl}
+                alt="WhatsApp Pairing QR Code"
+                style={{ maxWidth: '240px', width: '100%', height: 'auto', margin: '0 auto', display: 'block', imageRendering: 'pixelated', borderRadius: '4px' }}
+              />
+              {qrCodeData?.pairingCode && (
+                <div style={{ marginTop: '0.75rem', padding: '0.4rem 0.75rem', background: '#f3f4f6', borderRadius: '6px', display: 'inline-block' }}>
+                  <span style={{ color: '#4b5563', fontSize: '0.75rem' }}>Numeric Pairing Code: </span>
+                  <strong style={{ color: '#111827', fontFamily: 'var(--font-mono)', fontSize: '0.95rem' }}>{qrCodeData.pairingCode}</strong>
                 </div>
               )}
-              <p style={{ color: '#4b5563', fontSize: '0.8rem', marginTop: '0.75rem', fontWeight: '500' }}>
-                Open WhatsApp on phone → Linked Devices → Link a Device
+              <p style={{ color: '#1f2937', fontSize: '0.85rem', marginTop: '0.75rem', fontWeight: '600' }}>
+                Open WhatsApp on Phone → Linked Devices → Link a Device
               </p>
-              <div style={{ fontSize: '0.75rem', color: '#10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginTop: '4px' }}>
-                <span className="pulse-dot"></span> Waiting for phone scan...
+              <div style={{ fontSize: '0.75rem', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '4px' }}>
+                <span className="pulse-dot"></span> Point camera at QR code to pair...
               </div>
             </div>
           )}
