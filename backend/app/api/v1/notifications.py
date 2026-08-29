@@ -80,11 +80,12 @@ async def get_whatsapp_status(
 
 @router.get("/qr-code")
 async def get_whatsapp_qr_code(
+    phone: str | None = Query(None, description="Optional phone number for numeric pairing code"),
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
-    """Retrieve WhatsApp Web pairing QR code (Admin only)."""
+    """Retrieve WhatsApp Web pairing QR code or phone pairing code (Admin only)."""
     client = EvolutionAPIClient()
-    qr_data = await client.get_qr_code()
+    qr_data = await client.get_qr_code(phone_number=phone)
     return qr_data
 
 

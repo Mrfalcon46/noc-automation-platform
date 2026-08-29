@@ -46,6 +46,11 @@ export const SettingsPage = () => {
   const [dispatching, setDispatching] = useState(false);
   const [dispatchResult, setDispatchResult] = useState(null);
 
+  const [pairingPhone, setPairingPhone] = useState('');
+  const [fetchingPairingCode, setFetchingPairingCode] = useState(false);
+  const [phonePairingCode, setPhonePairingCode] = useState(null);
+  const [activeTab, setActiveTab] = useState('qr'); // 'qr' or 'phone'
+
   const fetchStatus = async () => {
     setLoading(true);
     try {
@@ -94,10 +99,9 @@ export const SettingsPage = () => {
     }
   }, [isAdmin]);
 
-  const fetchQrCode = async () => {
-    setFetchingQr(true);
+  const fetchQrCode = async (silent = false) => {
+    if (!silent) setFetchingQr(true);
     setQrError(null);
-    setQrDataUrl('');
     try {
       const res = await notificationsApi.getQrCode();
       const data = res.data || {};
@@ -108,38 +112,60 @@ export const SettingsPage = () => {
         return;
       }
 
-      if (data.base64) {
+      // 1. Genuine WhatsApp Web QR image directly from Evolution API
+      if (data.base64 && data.base64.startsWith('data:image/')) {
         setQrDataUrl(data.base64);
-      } else if (data.code || data.pairingCode) {
-        const codeToRender = data.code || data.pairingCode;
-        const generatedUrl = await QRCode.toDataURL(codeToRender, {
+      } else if (data.code && String(data.code).includes('@')) {
+        // Real Baileys protocol string
+        const generatedUrl = await QRCode.toDataURL(String(data.code), {
           width: 260,
           margin: 2,
           color: { dark: '#000000', light: '#ffffff' },
         });
         setQrDataUrl(generatedUrl);
       } else {
-        setQrError('No QR code returned. WhatsApp session may already be connected or initializing.');
+        // Neither valid base64 nor Baileys string
+        setQrError('Session is initializing or already connected. Please wait a few seconds and refresh.');
       }
 
-      // Start status polling while scanning
-      const pollTimer = setInterval(async () => {
-        try {
-          const pollRes = await notificationsApi.getStatus();
-          if (pollRes.data?.state === 'open') {
-            setStatusData(pollRes.data);
-            setQrCodeData(null);
-            setQrDataUrl('');
-            clearInterval(pollTimer);
-          }
-        } catch {}
-      }, 4000);
-
-      setTimeout(() => clearInterval(pollTimer), 120000);
+      // Status polling
+      const pollRes = await notificationsApi.getStatus();
+      if (pollRes.data?.state === 'open') {
+        setStatusData(pollRes.data);
+        setQrCodeData(null);
+        setQrDataUrl('');
+      }
     } catch (err) {
-      setQrError(err.response?.data?.detail || err.message || 'Failed connecting to WhatsApp gateway');
+      if (!silent) {
+        setQrError(err.response?.data?.detail || err.message || 'Failed connecting to WhatsApp gateway');
+      }
     } finally {
-      setFetchingQr(false);
+      if (!silent) setFetchingQr(false);
+    }
+  };
+
+  const handleGetPhonePairingCode = async () => {
+    if (!pairingPhone) {
+      alert('Please enter your phone number with country code (e.g. +919876543210)');
+      return;
+    }
+    setFetchingPairingCode(true);
+    setQrError(null);
+    setPhonePairingCode(null);
+    try {
+      const res = await notificationsApi.getQrCode(pairingPhone);
+      const data = res.data || {};
+      if (data.status === 'error') {
+        setQrError(data.detail || data.error || 'Failed generating phone pairing code');
+      } else if (data.pairingCode) {
+        setPhonePairingCode(data.pairingCode);
+      } else {
+        setQrError('Gateway did not return a pairing code. Make sure phone number includes country code.');
+      }
+    } catch (err) {
+      setQrError(err.response?.data?.detail || err.message || 'Failed retrieving pairing code');
+    } finally {
+      setFetchingPairingCode(false);
     }
   };
 
@@ -260,48 +286,111 @@ export const SettingsPage = () => {
             )}
           </div>
 
-          <button
-            className="btn btn-primary"
-            style={{ width: '100%', justifyContent: 'center' }}
-            onClick={fetchQrCode}
-            disabled={fetchingQr}
-          >
-            <QrCode size={16} className={fetchingQr ? 'animate-spin' : ''} />
-            <span>{fetchingQr ? 'Generating QR Code...' : 'Scan Pairing QR Code'}</span>
-          </button>
+          {/* Pairing Method Tabs */}
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '1.25rem', background: 'var(--bg-input)', padding: '4px', borderRadius: '8px' }}>
+            <button
+              type="button"
+              className={`btn ${activeTab === 'qr' ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ flex: 1, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem' }}
+              onClick={() => { setActiveTab('qr'); fetchQrCode(); }}
+            >
+              <QrCode size={15} /> 1. Scan QR Code
+            </button>
+            <button
+              type="button"
+              className={`btn ${activeTab === 'phone' ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ flex: 1, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem' }}
+              onClick={() => setActiveTab('phone')}
+            >
+              <Phone size={15} /> 2. Link with Phone #
+            </button>
+          </div>
 
-          {/* QR Code and Diagnostic Display */}
+          {/* Diagnostic Alert */}
           {qrError && (
-            <div style={{ marginTop: '1.25rem', padding: '1rem', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid #ef4444', borderRadius: '8px', color: '#f87171', fontSize: '0.82rem' }}>
+            <div style={{ marginBottom: '1.25rem', padding: '1rem', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid #ef4444', borderRadius: '8px', color: '#f87171', fontSize: '0.82rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: '600', marginBottom: '4px' }}>
-                <AlertTriangle size={16} /> Gateway Communication Alert
+                <AlertTriangle size={16} /> Gateway Alert
               </div>
               <p style={{ margin: 0, lineHeight: 1.4 }}>{qrError}</p>
-              <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#9ca3af' }}>
-                Tip: Run <code style={{ color: '#ffffff' }}>docker compose up -d whatsapp-gateway</code> on your server to verify the Evolution API container is running.
-              </div>
             </div>
           )}
 
-          {qrDataUrl && (
-            <div style={{ marginTop: '1.5rem', textAlign: 'center', background: '#ffffff', padding: '1.5rem', borderRadius: '12px', boxShadow: '0 8px 24px rgba(0,0,0,0.4)', border: '2px solid #22c55e' }}>
-              <img
-                src={qrDataUrl}
-                alt="WhatsApp Pairing QR Code"
-                style={{ maxWidth: '240px', width: '100%', height: 'auto', margin: '0 auto', display: 'block', imageRendering: 'pixelated', borderRadius: '4px' }}
-              />
-              {qrCodeData?.pairingCode && (
-                <div style={{ marginTop: '0.75rem', padding: '0.4rem 0.75rem', background: '#f3f4f6', borderRadius: '6px', display: 'inline-block' }}>
-                  <span style={{ color: '#4b5563', fontSize: '0.75rem' }}>Numeric Pairing Code: </span>
-                  <strong style={{ color: '#111827', fontFamily: 'var(--font-mono)', fontSize: '0.95rem' }}>{qrCodeData.pairingCode}</strong>
+          {/* TAB 1: QR Code Scanner */}
+          {activeTab === 'qr' && (
+            <div>
+              <button
+                className="btn btn-primary"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => fetchQrCode()}
+                disabled={fetchingQr}
+              >
+                <RefreshCw size={16} className={fetchingQr ? 'animate-spin' : ''} />
+                <span>{fetchingQr ? 'Loading Fresh QR Code...' : '🔄 Reload Fresh QR Code'}</span>
+              </button>
+
+              {qrDataUrl && (
+                <div style={{ marginTop: '1.25rem', textAlign: 'center', background: '#ffffff', padding: '1.5rem', borderRadius: '12px', boxShadow: '0 8px 24px rgba(0,0,0,0.4)', border: '2px solid #22c55e' }}>
+                  <img
+                    src={qrDataUrl}
+                    alt="WhatsApp Pairing QR Code"
+                    style={{ maxWidth: '240px', width: '100%', height: 'auto', margin: '0 auto', display: 'block', imageRendering: 'pixelated', borderRadius: '4px' }}
+                  />
+                  <p style={{ color: '#1f2937', fontSize: '0.85rem', marginTop: '0.75rem', fontWeight: '600' }}>
+                    Open WhatsApp → Linked Devices → Link a Device
+                  </p>
+                  <p style={{ color: '#6b7280', fontSize: '0.75rem', margin: '4px 0 0 0' }}>
+                    ⏱️ Scan immediately. WhatsApp QR codes expire every 20 seconds.
+                  </p>
+                  <div style={{ fontSize: '0.75rem', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '8px' }}>
+                    <span className="pulse-dot"></span> Waiting for camera scan...
+                  </div>
                 </div>
               )}
-              <p style={{ color: '#1f2937', fontSize: '0.85rem', marginTop: '0.75rem', fontWeight: '600' }}>
-                Open WhatsApp on Phone → Linked Devices → Link a Device
+            </div>
+          )}
+
+          {/* TAB 2: Link with Phone Number (Pairing Code) */}
+          {activeTab === 'phone' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <p style={{ fontSize: '0.82rem', color: '#9ca3af', margin: 0, lineHeight: 1.4 }}>
+                If your camera says <em>"Invalid QR code"</em>, pair directly via 8-digit code without scanning!
               </p>
-              <div style={{ fontSize: '0.75rem', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', marginTop: '4px' }}>
-                <span className="pulse-dot"></span> Point camera at QR code to pair...
+              <div>
+                <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
+                  WhatsApp Phone Number with Country Code (e.g. +919876543210)
+                </label>
+                <input
+                  className="input"
+                  placeholder="+919876543210"
+                  value={pairingPhone}
+                  onChange={(e) => setPairingPhone(e.target.value)}
+                />
               </div>
+
+              <button
+                className="btn btn-primary"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={handleGetPhonePairingCode}
+                disabled={fetchingPairingCode}
+              >
+                <Phone size={16} />
+                <span>{fetchingPairingCode ? 'Requesting Code from WhatsApp...' : '📱 Get 8-Digit Pairing Code'}</span>
+              </button>
+
+              {phonePairingCode && (
+                <div style={{ padding: '1.25rem', background: '#0b141a', border: '1px solid #10b981', borderRadius: '8px', textAlign: 'center' }}>
+                  <div style={{ color: '#9ca3af', fontSize: '0.8rem', marginBottom: '6px' }}>
+                    Your WhatsApp Pairing Code:
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '1.75rem', fontWeight: '800', color: '#34d399', letterSpacing: '4px' }}>
+                    {phonePairingCode}
+                  </div>
+                  <div style={{ color: '#d1d5db', fontSize: '0.78rem', marginTop: '10px', lineHeight: 1.4 }}>
+                    👉 On your phone, tap <strong>"Link with phone number instead"</strong> (at the bottom of your screen) and enter this code!
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

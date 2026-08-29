@@ -124,8 +124,8 @@ class EvolutionAPIClient:
             logger.warning(f"Error checking Evolution API state: {exc}")
             return {"state": "error", "error": str(exc), "instance": self.instance}
 
-    async def get_qr_code(self) -> dict[str, Any]:
-        """Retrieve QR code string/base64 to pair WhatsApp session."""
+    async def get_qr_code(self, phone_number: str | None = None) -> dict[str, Any]:
+        """Retrieve QR code string/base64 or phone pairing code to link WhatsApp session."""
         if not self.base_url or not self.api_key:
             return {
                 "status": "error",
@@ -133,10 +133,15 @@ class EvolutionAPIClient:
             }
 
         connect_url = f"{self.base_url}/instance/connect/{self.instance}"
+        if phone_number:
+            clean_digits = clean_phone_number(phone_number)
+            if clean_digits:
+                connect_url = f"{connect_url}?number={clean_digits}"
+
         create_url = f"{self.base_url}/instance/create"
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(timeout=12.0) as client:
                 response = await client.get(connect_url, headers=self.headers)
 
                 # If instance does not exist (400 or 404), provision it
@@ -163,25 +168,29 @@ class EvolutionAPIClient:
                     response.raise_for_status()
                     data = response.json()
 
-                # Extract base64, pairing code, and raw code string from various Evolution versions
+                # Extract base64, pairing code, and raw Baileys code string
                 raw_base64 = None
                 pairing_code = None
                 code_str = None
 
                 if isinstance(data, dict):
+                    # 1. Base64 QR image
                     raw_base64 = data.get("base64")
                     if not raw_base64 and isinstance(data.get("qrcode"), dict):
                         raw_base64 = data["qrcode"].get("base64")
-                        pairing_code = data["qrcode"].get("pairingCode") or data["qrcode"].get("code")
-                        code_str = data["qrcode"].get("code")
-
                     if not raw_base64 and isinstance(data.get("instance"), dict):
                         raw_base64 = data["instance"].get("qrcode")
 
-                    if not pairing_code:
-                        pairing_code = data.get("pairingCode") or data.get("code")
-                    if not code_str:
-                        code_str = data.get("code") or pairing_code
+                    # 2. Pairing code (numeric for phone pairing)
+                    pairing_code = (
+                        data.get("pairingCode")
+                        or (data.get("qrcode", {}).get("pairingCode") if isinstance(data.get("qrcode"), dict) else None)
+                    )
+
+                    # 3. Raw WhatsApp Baileys QR code string (only if it contains @)
+                    raw_code = data.get("code") or (data.get("qrcode", {}).get("code") if isinstance(data.get("qrcode"), dict) else None)
+                    if raw_code and "@" in str(raw_code):
+                        code_str = str(raw_code)
 
                 if raw_base64 and isinstance(raw_base64, str) and not raw_base64.startswith("data:image/"):
                     raw_base64 = f"data:image/png;base64,{raw_base64}"

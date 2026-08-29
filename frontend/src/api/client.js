@@ -195,7 +195,7 @@ export const librenmsApi = {
 
 export const notificationsApi = {
   getStatus: () => api.get('/notifications/status'),
-  getQrCode: () => api.get('/notifications/qr-code'),
+  getQrCode: (phone) => api.get('/notifications/qr-code', { params: phone ? { phone } : {} }),
   sendTest: (phone, message) => api.post('/notifications/test', { phone, message }),
   dispatchTicketAlert: (data) => api.post('/notifications/dispatch-ticket', data),
 };
