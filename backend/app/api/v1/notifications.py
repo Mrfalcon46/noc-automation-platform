@@ -89,8 +89,8 @@ async def reset_whatsapp_session(
 
 @router.get("/qr-code")
 async def get_whatsapp_qr_code(
-    phone: str | None = Query(None, description="Optional phone number for numeric pairing code"),
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+    phone: str | None = Query(None, description="Optional phone number for numeric pairing code"),
 ):
     """Retrieve WhatsApp Web pairing QR code or phone pairing code (Admin only)."""
     client = EvolutionAPIClient()
