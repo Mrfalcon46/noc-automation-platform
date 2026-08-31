@@ -12,7 +12,7 @@ import secrets as crypto_secrets
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -165,7 +165,7 @@ async def dispatch_ticket_alert(
         # 5. Add audit comment to ticket
         comment = TicketComment(
             ticket_id=ticket.id,
-            author_email=current_user.email,
+            author_id=current_user.id,
             comment=f"📱 Manual WhatsApp incident card dispatched to {target_phone}",
             is_internal=True,
         )

@@ -6,6 +6,9 @@ Provides:
   - Per-device distributed lock using Redis SET NX EX to prevent concurrent
     switch sessions during config pushes (e.g., two jobs pushing to the same
     switch simultaneously)
+
+Lock release uses an atomic Lua script to prevent race conditions where one
+job could accidentally release another job's lock between a GET and DELETE.
 """
 
 import redis as sync_redis
@@ -26,6 +29,17 @@ sync_redis_cache = sync_redis.from_url(
     settings.CACHE_REDIS_URL,
     decode_responses=True,
 )
+
+# ── Atomic Compare-and-Delete Lua Script (Contract C5) ──────────
+# Ensures lock release is a single atomic operation: only the holder
+# (identified by job_id) can delete the lock, preventing race conditions.
+_RELEASE_LOCK_SCRIPT = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('del', KEYS[1])
+else
+    return 0
+end
+"""
 
 
 # ── Per-Device Distributed Lock ─────────────────────────────────
@@ -48,15 +62,12 @@ async def acquire_device_lock(device_id: int, job_id: str) -> bool:
 
 async def release_device_lock(device_id: int, job_id: str) -> bool:
     """
-    Release a device lock, but ONLY if we own it (compare job_id).
-    Prevents one job from accidentally releasing another job's lock.
+    Atomically release a device lock, but ONLY if we own it (compare job_id).
+    Uses a Lua script for atomic compare-and-delete to prevent race conditions.
     """
     lock_key = f"lock:device:{device_id}"
-    current = await redis_cache.get(lock_key)
-    if current == job_id:
-        await redis_cache.delete(lock_key)
-        return True
-    return False
+    result = await redis_cache.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key, job_id)
+    return result == 1
 
 
 def sync_acquire_device_lock(device_id: int, job_id: str) -> bool:
@@ -72,10 +83,8 @@ def sync_acquire_device_lock(device_id: int, job_id: str) -> bool:
 
 
 def sync_release_device_lock(device_id: int, job_id: str) -> bool:
-    """Synchronous version for Celery tasks."""
+    """Synchronous atomic lock release for Celery tasks."""
     lock_key = f"lock:device:{device_id}"
-    current = sync_redis_cache.get(lock_key)
-    if current == job_id:
-        sync_redis_cache.delete(lock_key)
-        return True
-    return False
+    result = sync_redis_cache.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key, job_id)
+    return result == 1
+

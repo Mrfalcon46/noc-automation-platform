@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "noc-platform"
-version = "0.2.0"
+version = "0.3.0"
 description = "NOC Automation Platform — LibreNMS, Ticketing, Config Push, WhatsApp Notifications"
 requires-python = ">=3.11"
 

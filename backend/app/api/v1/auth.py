@@ -63,6 +63,7 @@ async def register(
     )
     db.add(user)
     await db.flush()
+    await db.commit()
     await db.refresh(user)
     return user
 
@@ -156,6 +157,7 @@ async def logout(
     """
     current_user.token_version += 1
     await db.flush()
+    await db.commit()
     return MessageResponse(message="Successfully logged out — all active tokens revoked")
 
 
@@ -201,6 +203,7 @@ async def update_user_password(
     user.hashed_password = hash_password(payload.password)
     user.token_version += 1
     await db.flush()
+    await db.commit()
     return MessageResponse(message=f"Password for user '{user.email}' updated successfully")
 
 
@@ -240,11 +243,13 @@ async def set_user_password(
         )
         db.add(user)
         await db.flush()
+        await db.commit()
         return MessageResponse(message=f"Created user login for '{user.email}' and set password")
 
     user.hashed_password = hash_password(payload.password)
     user.token_version += 1
     await db.flush()
+    await db.commit()
     return MessageResponse(message=f"Password for '{user.email}' updated successfully")
 
 

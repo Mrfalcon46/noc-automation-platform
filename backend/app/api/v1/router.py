@@ -45,15 +45,3 @@ api_v1_router.include_router(credentials_router, prefix="/credentials", tags=["C
 # ── WhatsApp Notifications & Webhooks (Module 6) ─────────────────
 api_v1_router.include_router(notifications_router, prefix="/notifications", tags=["Notifications"])
 
-# Future routers will be added here in subsequent modules:
-# api_v1_router.include_router(users_router, prefix="/users", tags=["Users"])
-# api_v1_router.include_router(settings_router, prefix="/settings", tags=["Settings"])
-# api_v1_router.include_router(devices_router, prefix="/devices", tags=["Devices"])
-# api_v1_router.include_router(alerts_router, prefix="/alerts", tags=["Alerts"])
-# api_v1_router.include_router(tickets_router, prefix="/tickets", tags=["Tickets"])
-# api_v1_router.include_router(engineers_router, prefix="/engineers", tags=["Engineers"])
-# api_v1_router.include_router(templates_router, prefix="/templates", tags=["Templates"])
-# api_v1_router.include_router(config_jobs_router, prefix="/config-jobs", tags=["Config Jobs"])
-# api_v1_router.include_router(credentials_router, prefix="/credentials", tags=["Credentials"])
-# api_v1_router.include_router(notifications_router, prefix="/notifications", tags=["Notifications"])
-# api_v1_router.include_router(dashboard_router, prefix="/dashboard", tags=["Dashboard"])
