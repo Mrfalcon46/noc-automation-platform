@@ -18,7 +18,7 @@ jobs:
       WHATSAPP_GATEWAY_KEY: ci-testing-whatsapp-gateway-key-strong
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.11+
         uses: actions/setup-python@v5
@@ -51,7 +51,7 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
