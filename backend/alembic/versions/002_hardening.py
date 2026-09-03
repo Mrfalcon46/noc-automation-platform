@@ -25,14 +25,14 @@ def upgrade() -> None:
     inspector = sa.inspect(bind)
     if "users" in inspector.get_table_names():
         columns = [c["name"] for c in inspector.get_columns("users")]
-        if "token_version" in columns:
-            return
-
-    op.add_column(
-        "users",
-        sa.Column("token_version", sa.Integer(), nullable=False, server_default="0"),
-    )
-    op.create_index("ix_users_token_version", "users", ["token_version"], unique=False)
+        if "token_version" not in columns:
+            op.add_column(
+                "users",
+                sa.Column("token_version", sa.Integer(), nullable=False, server_default="0"),
+            )
+        indexes = [i["name"] for i in inspector.get_indexes("users")]
+        if "ix_users_token_version" not in indexes:
+            op.create_index("ix_users_token_version", "users", ["token_version"], unique=False)
 
 
 def downgrade() -> None:

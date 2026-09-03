@@ -22,7 +22,10 @@ def upgrade() -> None:
     # Dedicated schema for Evolution WhatsApp API Prisma migrations (PostgreSQL only)
     bind = op.get_bind()
     if bind.dialect.name != "sqlite":
-        op.execute("CREATE SCHEMA IF NOT EXISTS evolution")
+        try:
+            op.execute("CREATE SCHEMA IF NOT EXISTS evolution")
+        except Exception:
+            pass
 
 
 def downgrade() -> None:

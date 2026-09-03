@@ -67,7 +67,6 @@ services:
       - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
       - "DATABASE_ASYNC_URL=postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
       - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-      - "WHATSAPP_GATEWAY_KEY=${WHATSAPP_GATEWAY_KEY:-wh_sec_dev_gateway_key_32_chars_minimum}"
     depends_on:
       db:
         condition: service_healthy

@@ -25,13 +25,24 @@ def upgrade() -> None:
         return
 
     # ── 1. Users Table ───────────────────────────────────────────
+    if bind.dialect.name != "sqlite":
+        op.execute(
+            "DO $$ BEGIN "
+            "CREATE TYPE userrole AS ENUM ('ADMIN', 'ENGINEER', 'VIEWER'); "
+            "EXCEPTION WHEN duplicate_object THEN null; "
+            "END $$;"
+        )
+        userrole_type = postgresql.ENUM("ADMIN", "ENGINEER", "VIEWER", name="userrole", create_type=False)
+    else:
+        userrole_type = sa.Enum("ADMIN", "ENGINEER", "VIEWER", name="userrole")
+
     op.create_table(
         "users",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("email", sa.String(length=255), nullable=False),
         sa.Column("hashed_password", sa.String(length=255), nullable=False),
         sa.Column("full_name", sa.String(length=255), nullable=False, server_default=""),
-        sa.Column("role", sa.Enum("ADMIN", "ENGINEER", "VIEWER", name="userrole"), nullable=False, server_default="VIEWER"),
+        sa.Column("role", userrole_type, nullable=False, server_default="VIEWER"),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default="true"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
