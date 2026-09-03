@@ -141,8 +141,19 @@ class EvolutionAPIClient:
 
         create_url = f"{self.base_url}/instance/create"
 
+        create_payload: dict[str, Any] = {
+            "instanceName": self.instance,
+            "token": self.api_key,
+            "qrcode": True,
+            "integration": "WHATSAPP-BAILEYS",
+        }
+        if phone_number:
+            clean_digits = clean_phone_number(phone_number)
+            if clean_digits:
+                create_payload["number"] = clean_digits
+
         try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
+            async with httpx.AsyncClient(timeout=15.0) as client:
                 response = await client.get(connect_url, headers=self.headers)
 
                 # If instance does not exist (400 or 404), provision it
@@ -151,23 +162,39 @@ class EvolutionAPIClient:
                     create_resp = await client.post(
                         create_url,
                         headers=self.headers,
-                        json={
-                            "instanceName": self.instance,
-                            "qrcode": True,
-                            "integration": "WHATSAPP-BAILEYS",
-                        },
+                        json=create_payload,
                     )
                     if create_resp.status_code in (200, 201):
                         data = create_resp.json()
+                    elif create_resp.status_code == 400 and ("already" in create_resp.text.lower() or "in use" in create_resp.text.lower()):
+                        logger.info(f"Instance '{self.instance}' already exists in DB. Deleting and recreating...")
+                        try:
+                            await client.delete(f"{self.base_url}/instance/delete/{self.instance}", headers=self.headers)
+                            await asyncio.sleep(1.0)
+                        except Exception:
+                            pass
+                        retry_create = await client.post(create_url, headers=self.headers, json=create_payload)
+                        if retry_create.status_code in (200, 201):
+                            data = retry_create.json()
+                        else:
+                            retry_create.raise_for_status()
+                            data = retry_create.json()
                     else:
-                        logger.warning(f"Instance creation returned status {create_resp.status_code}: {create_resp.text}")
-                        # Retry connect after creation
-                        response = await client.get(connect_url, headers=self.headers)
-                        response.raise_for_status()
-                        data = response.json()
+                        create_resp.raise_for_status()
+                        data = create_resp.json()
                 else:
                     response.raise_for_status()
                     data = response.json()
+
+                # If create response didn't contain QR directly, fetch from connect_url
+                has_qr = bool(data.get("base64") or (data.get("qrcode") or {}).get("base64") or data.get("code") or (data.get("qrcode") or {}).get("code"))
+                if not has_qr:
+                    try:
+                        conn_resp = await client.get(connect_url, headers=self.headers)
+                        if conn_resp.status_code == 200:
+                            data = conn_resp.json()
+                    except Exception:
+                        pass
 
                 # Extract base64, pairing code, and raw Baileys code string
                 raw_base64 = None
@@ -289,6 +316,7 @@ class EvolutionAPIClient:
                     headers=self.headers,
                     json={
                         "instanceName": self.instance,
+                        "token": self.api_key,
                         "qrcode": True,
                         "integration": "WHATSAPP-BAILEYS",
                     },
