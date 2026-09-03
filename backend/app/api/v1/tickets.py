@@ -172,6 +172,11 @@ async def create_ticket(
                 assigned_at=now,
             )
         )
+        try:
+            from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
+            dispatch_ticket_whatsapp_notification.delay(ticket.id)
+        except Exception:
+            pass
 
     db.add(
         TicketComment(
@@ -308,11 +313,32 @@ async def assign_ticket_engineer(
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
 
+    now = datetime.now(timezone.utc)
+
+    # Support unassigning engineer when engineer_id is None or 0
+    if not payload.engineer_id or payload.engineer_id <= 0:
+        ticket.status = "open"
+        ticket.updated_at = now
+        comment = TicketComment(
+            ticket_id=ticket_id,
+            author_id=current_user.id,
+            comment=f"Ticket unassigned by {current_user.full_name or current_user.email}",
+            is_internal=False,
+            created_at=now,
+        )
+        db.add(comment)
+        await db.flush()
+        reloaded = await db.execute(
+            select(Ticket)
+            .options(selectinload(Ticket.comments), selectinload(Ticket.assignments))
+            .where(Ticket.id == ticket_id)
+        )
+        return reloaded.scalar_one()
+
     engineer = await db.scalar(select(Engineer).where(Engineer.id == payload.engineer_id))
     if not engineer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engineer not found")
 
-    now = datetime.now(timezone.utc)
     assignment = TicketAssignment(
         ticket_id=ticket_id,
         engineer_id=engineer.id,
@@ -335,6 +361,13 @@ async def assign_ticket_engineer(
     )
     db.add(comment)
     await db.flush()
+
+    # Dispatch WhatsApp notification to assigned engineer
+    try:
+        from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
+        dispatch_ticket_whatsapp_notification.delay(ticket.id)
+    except Exception:
+        pass
 
     reloaded = await db.execute(
         select(Ticket)

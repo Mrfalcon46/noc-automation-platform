@@ -19,9 +19,13 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # Dedicated schema for Evolution WhatsApp API Prisma migrations
-    op.execute("CREATE SCHEMA IF NOT EXISTS evolution")
+    # Dedicated schema for Evolution WhatsApp API Prisma migrations (PostgreSQL only)
+    bind = op.get_bind()
+    if bind.dialect.name != "sqlite":
+        op.execute("CREATE SCHEMA IF NOT EXISTS evolution")
 
 
 def downgrade() -> None:
-    op.execute("DROP SCHEMA IF EXISTS evolution CASCADE")
+    bind = op.get_bind()
+    if bind.dialect.name != "sqlite":
+        op.execute("DROP SCHEMA IF EXISTS evolution CASCADE")

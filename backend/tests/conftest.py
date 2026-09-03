@@ -16,12 +16,18 @@ os.environ.setdefault("WHATSAPP_GATEWAY_KEY", "test-whatsapp-gateway-key-strong-
 
 import pytest
 from app.api.deps import get_current_user, get_db
+from app.celery_app import celery_app
 from app.core.database import Base
 from app.core.security import create_access_token
 from app.main import app
 from app.models.user import User, UserRole
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+celery_app.conf.update(
+    task_always_eager=True,
+    task_eager_propagates=True,
+)
 
 # SQLite in-memory engine for async tests
 TEST_ASYNC_DB_URL = "sqlite+aiosqlite:///:memory:"

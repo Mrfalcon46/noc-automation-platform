@@ -88,10 +88,8 @@ export const EngineersPage = () => {
   };
 
   useEffect(() => {
-    if (isAdmin) {
-      fetchData();
-    }
-  }, [isAdmin]);
+    fetchData();
+  }, []);
 
   const handleOpenCreateModal = () => {
     const defaultPw = generateRandomPassword();
@@ -213,24 +211,6 @@ export const EngineersPage = () => {
     setTimeout(() => setCopied(false), 3000);
   };
 
-  // ── Role Guard ──────────────────────────────────────────────────
-  if (!isAdmin) {
-    return (
-      <div className="card" style={{ maxWidth: '600px', margin: '4rem auto', textAlign: 'center', padding: '3rem 2rem' }}>
-        <div style={{ display: 'inline-flex', padding: '16px', background: 'rgba(239, 68, 68, 0.15)', borderRadius: '50%', color: '#ef4444', marginBottom: '1.5rem' }}>
-          <ShieldAlert size={36} />
-        </div>
-        <h2 style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}>Administrator Access Required</h2>
-        <p style={{ color: '#9ca3af', marginBottom: '2rem', fontSize: '0.9rem' }}>
-          The Engineer Roster, user credentials, and password management are restricted to system administrators.
-        </p>
-        <a href="/" className="btn btn-primary" style={{ display: 'inline-flex', justifyContent: 'center' }}>
-          Return to Dashboard
-        </a>
-      </div>
-    );
-  }
-
   return (
     <div>
       <div className="page-header">
@@ -243,10 +223,12 @@ export const EngineersPage = () => {
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
             <span>Refresh</span>
           </button>
-          <button className="btn btn-primary" onClick={handleOpenCreateModal}>
-            <UserPlus size={16} />
-            <span>Add Engineer / User</span>
-          </button>
+          {isAdmin && (
+            <button className="btn btn-primary" onClick={handleOpenCreateModal}>
+              <UserPlus size={16} />
+              <span>Add Engineer / User</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -269,26 +251,28 @@ export const EngineersPage = () => {
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  {/* Remove Button */}
-                  <button
-                    className="btn btn-secondary"
-                    style={{ padding: '0.35rem 0.5rem', color: '#f87171' }}
-                    title="Remove Engineer from Roster"
-                    onClick={() => setDeleteTarget(eng)}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                  {/* Change Password Button */}
-                  <button
-                    className="btn btn-secondary"
-                    style={{ padding: '0.35rem 0.5rem', color: '#60a5fa' }}
-                    title="Set or Change User Password"
-                    onClick={() => handleOpenPasswordModal(eng, matchedUser)}
-                  >
-                    <Key size={15} />
-                  </button>
-                </div>
+                {isAdmin && (
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    {/* Remove Button */}
+                    <button
+                      className="btn btn-secondary"
+                      style={{ padding: '0.35rem 0.5rem', color: '#f87171' }}
+                      title="Remove Engineer from Roster"
+                      onClick={() => setDeleteTarget(eng)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                    {/* Change Password Button */}
+                    <button
+                      className="btn btn-secondary"
+                      style={{ padding: '0.35rem 0.5rem', color: '#60a5fa' }}
+                      title="Set or Change User Password"
+                      onClick={() => handleOpenPasswordModal(eng, matchedUser)}
+                    >
+                      <Key size={15} />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Contact Info & Details */}

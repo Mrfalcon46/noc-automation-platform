@@ -94,8 +94,9 @@ async def submit_config_job(
     )
     db.add(job)
     await db.flush()
+    await db.commit()
 
-    # Dispatch to Celery `config` queue
+    # Dispatch to Celery `config` queue after transaction commits
     execute_config_job_task.delay(job_uuid, payload.device_ids)
 
     reloaded = await db.execute(

@@ -49,10 +49,10 @@ export const TicketsPage = () => {
 
   const handleAssignEngineer = async (ticketId, engineerId) => {
     try {
-      await ticketsApi.assign(ticketId, engineerId);
+      await ticketsApi.assign(ticketId, engineerId || null);
       fetchData();
     } catch (err) {
-      alert('Failed assigning engineer');
+      alert('Failed updating engineer assignment: ' + (err.response?.data?.detail || err.message));
     }
   };
 
@@ -156,7 +156,7 @@ export const TicketsPage = () => {
                         style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', width: 'auto' }}
                         value={t.assignments?.[0]?.engineer_id || ''}
                         onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => handleAssignEngineer(t.id, Number(e.target.value))}
+                        onChange={(e) => handleAssignEngineer(t.id, e.target.value ? Number(e.target.value) : null)}
                       >
                         <option value="">Unassigned</option>
                         {engineers.map((eng) => (

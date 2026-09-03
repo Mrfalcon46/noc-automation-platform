@@ -64,6 +64,7 @@ services:
       - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
       - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
       - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
+      - "WHATSAPP_GATEWAY_KEY=${WHATSAPP_GATEWAY_KEY:-wh_sec_dev_gateway_key_32_chars_minimum}"
     depends_on:
       db:
         condition: service_healthy
@@ -193,6 +194,7 @@ services:
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
+      - "WHATSAPP_GATEWAY_KEY=${WHATSAPP_GATEWAY_KEY:-wh_sec_dev_gateway_key_32_chars_minimum}"
     depends_on:
       db:
         condition: service_healthy

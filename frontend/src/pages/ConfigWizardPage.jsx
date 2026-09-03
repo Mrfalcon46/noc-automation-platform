@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { devicesApi, templatesApi, configJobsApi } from '../api/client';
 import { LiveTerminal } from '../components/LiveTerminal';
 import {
@@ -23,6 +23,15 @@ export const ConfigWizardPage = () => {
   const [devices, setDevices] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [selectedDeviceIds, setSelectedDeviceIds] = useState([]);
+  const pollIntervalRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+      }
+    };
+  }, []);
   const [configMode, setConfigMode] = useState('guided'); // 'guided', 'template', 'raw'
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [templateVariables, setTemplateVariables] = useState({});
@@ -235,16 +244,21 @@ export const ConfigWizardPage = () => {
 
       // Start Polling Job Progress
       const jobId = res.data.job_id;
-      const interval = setInterval(async () => {
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = setInterval(async () => {
         try {
           const pollRes = await configJobsApi.get(jobId);
           setActiveJob(pollRes.data);
-          if (pollRes.data.status === 'completed' || pollRes.data.status === 'failed') {
+          if (
+            pollRes.data.status === 'completed' ||
+            pollRes.data.status === 'failed' ||
+            pollRes.data.status === 'partially_failed'
+          ) {
             setIsExecuting(false);
-            clearInterval(interval);
+            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           }
         } catch {
-          clearInterval(interval);
+          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           setIsExecuting(false);
         }
       }, 1500);
@@ -301,12 +315,32 @@ export const ConfigWizardPage = () => {
     },
   ];
 
+  const getJobTerminalOutput = () => {
+    if (!activeJob) {
+      return isExecuting ? 'Connecting to devices and locking configuration sessions...\n' : 'Job awaiting queue...';
+    }
+    if (activeJob.results && activeJob.results.length > 0) {
+      return activeJob.results
+        .map((r) => {
+          const dev = devices.find((d) => d.id === r.device_id);
+          const devLabel = dev ? `${dev.hostname} (${dev.ip_address})` : `Device #${r.device_id}`;
+          const header = `=== ${devLabel} [Status: ${(r.status || 'pending').toUpperCase()}] ===`;
+          const details = r.output_log || r.error_message || (r.status === 'pending' ? 'Executing Netmiko driver commands...' : 'No output returned');
+          return `${header}\n${details}`;
+        })
+        .join('\n\n');
+    }
+    if (activeJob.log_output) return activeJob.log_output;
+    if (isExecuting) return 'Connecting to target switches and pushing configurations...\n';
+    return `Job status: ${activeJob.status || 'pending'}`;
+  };
+
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Switch Configuration Wizard</h1>
-          <p className="page-subtitle">Multi-vendor automated configuration push with pre-change backup and rollback safety</p>
+          <h1 className="page-title">Configuration Push Wizard</h1>
+          <p className="page-subtitle">Multi-vendor Jinja2 template deployment and transactional execution</p>
         </div>
       </div>
 
@@ -941,7 +975,7 @@ export const ConfigWizardPage = () => {
 
           <div style={{ marginBottom: '1.5rem' }}>
             <LiveTerminal
-              output={activeJob?.log_output || (isExecuting ? 'Connecting to devices and locking configuration sessions...\n' : 'Job awaiting queue...')}
+              output={getJobTerminalOutput()}
               title={`Live Job Output — ID: ${activeJob?.job_id || 'Queued'}`}
             />
           </div>
@@ -949,6 +983,12 @@ export const ConfigWizardPage = () => {
           {activeJob?.status === 'completed' && (
             <div style={{ background: 'var(--status-ok-bg)', border: '1px solid var(--status-ok)', padding: '1rem', borderRadius: '8px', color: '#34d399', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <CheckCircle size={20} /> All configurations successfully pushed and verified! Pre-change backups are stored in the archive.
+            </div>
+          )}
+
+          {activeJob?.status === 'partially_failed' && (
+            <div style={{ background: 'rgba(245, 158, 11, 0.1)', border: '1px solid #f59e0b', padding: '1rem', borderRadius: '8px', color: '#fbbf24', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <AlertTriangle size={20} /> Configuration push partially completed ({activeJob.success_count} succeeded, {activeJob.failed_count} failed). Review logs above.
             </div>
           )}
 

@@ -22,8 +22,29 @@ class LibreNMSClient:
 
     def __init__(self, base_url: str | None = None, api_token: str | None = None):
         settings = get_settings()
-        self.base_url = (base_url or settings.LIBRENMS_URL).rstrip("/")
-        self.api_token = api_token or settings.LIBRENMS_TOKEN
+        url = base_url or settings.LIBRENMS_URL
+        token = api_token or settings.LIBRENMS_TOKEN
+
+        # Check runtime AppSetting overrides from DB if not explicitly passed
+        if not base_url or not api_token:
+            try:
+                from app.core.database import SessionLocal
+                from app.models.setting import AppSetting
+                from sqlalchemy import select
+                with SessionLocal() as s:
+                    if not base_url:
+                        db_url = s.scalar(select(AppSetting.value).where(AppSetting.key == "LIBRENMS_URL"))
+                        if db_url:
+                            url = db_url
+                    if not api_token:
+                        db_token = s.scalar(select(AppSetting.value).where(AppSetting.key == "LIBRENMS_TOKEN"))
+                        if db_token:
+                            token = db_token
+            except Exception:
+                pass
+
+        self.base_url = (url or "").rstrip("/")
+        self.api_token = token or ""
         self.headers = {
             "X-Auth-Token": self.api_token,
             "Accept": "application/json",

@@ -28,7 +28,7 @@ class TicketCommentResponse(TicketCommentBase):
 
 # ── TicketAssignment Schemas ─────────────────────────────────────
 class TicketAssignmentCreate(BaseModel):
-    engineer_id: int
+    engineer_id: int | None = None
     assignment_reason: str | None = Field(None, max_length=255)
 
 

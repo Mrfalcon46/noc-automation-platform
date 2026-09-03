@@ -47,109 +47,121 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
         job.failed_count = 0
         db.commit()
 
-        template: ConfigTemplate | None = None
-        if job.template_id:
-            template = db.execute(
-                select(ConfigTemplate).where(ConfigTemplate.id == job.template_id)
-            ).scalar_one_or_none()
-
-        for dev_id in device_ids:
-            device = db.execute(select(Device).where(Device.id == dev_id)).scalar_one_or_none()
-            if not device:
-                logger.warning(f"Device ID {dev_id} not found, skipping")
-                job.failed_count += 1
-                db.commit()
-                continue
-
-            credential = None
-            if device.credential_id:
-                credential = db.execute(
-                    select(Credential).where(Credential.id == device.credential_id)
+        try:
+            template: ConfigTemplate | None = None
+            if job.template_id:
+                template = db.execute(
+                    select(ConfigTemplate).where(ConfigTemplate.id == job.template_id)
                 ).scalar_one_or_none()
 
-            # Render template or prepare raw commands
-            rendered_config = ""
-            if template:
-                try:
-                    rendered_config = template_engine.render(template.content, job.variables)
-                except Exception as exc:
-                    logger.error(f"Failed rendering template for device {device.hostname}: {exc}")
-                    result = ConfigResult(
-                        job_id=job.id,
-                        device_id=device.id,
-                        status="failed",
-                        rendered_config="",
-                        output_log="",
-                        error_message=f"Template rendering failed: {exc}",
-                        execution_duration_ms=0,
-                        executed_at=datetime.now(timezone.utc),
-                    )
-                    db.add(result)
+            for dev_id in device_ids:
+                device = db.execute(select(Device).where(Device.id == dev_id)).scalar_one_or_none()
+                if not device:
+                    logger.warning(f"Device ID {dev_id} not found, skipping")
                     job.failed_count += 1
                     db.commit()
                     continue
-            else:
-                rendered_config = job.raw_commands or ""
 
-            # Push configuration via Netmiko
-            exec_result = driver.push_configuration(
-                device=device,
-                config_commands=rendered_config,
-                credential=credential,
-            )
+                credential = None
+                if device.credential_id:
+                    credential = db.execute(
+                        select(Credential).where(Credential.id == device.credential_id)
+                    ).scalar_one_or_none()
 
-            # Store pre-change backup if obtained (Contract C10)
-            backup_record = None
-            if exec_result.get("pre_change_backup") and not exec_result["pre_change_backup"].startswith("[Backup failed"):
-                backup_record = ConfigBackup(
-                    device_id=device.id,
-                    config_text=exec_result["pre_change_backup"],
-                    backup_type="pre_change",
-                    job_id=job.id,
-                    created_at=datetime.now(timezone.utc),
+                # Render template or prepare raw commands
+                rendered_config = ""
+                if template:
+                    try:
+                        rendered_config = template_engine.render(template.content, job.variables)
+                    except Exception as exc:
+                        logger.error(f"Failed rendering template for device {device.hostname}: {exc}")
+                        result = ConfigResult(
+                            job_id=job.id,
+                            device_id=device.id,
+                            status="failed",
+                            rendered_config="",
+                            output_log="",
+                            error_message=f"Template rendering failed: {exc}",
+                            execution_duration_ms=0,
+                            executed_at=datetime.now(timezone.utc),
+                        )
+                        db.add(result)
+                        job.failed_count += 1
+                        db.commit()
+                        continue
+                else:
+                    rendered_config = job.raw_commands or ""
+
+                # Push configuration via Netmiko
+                exec_result = driver.push_configuration(
+                    device=device,
+                    config_commands=rendered_config,
+                    credential=credential,
                 )
-                db.add(backup_record)
-                db.flush()
 
-            # Create ConfigResult
-            is_success = exec_result["status"] == "success"
-            result_record = ConfigResult(
-                job_id=job.id,
-                device_id=device.id,
-                status="success" if is_success else "failed",
-                rendered_config=rendered_config,
-                output_log=exec_result.get("output_log", ""),
-                error_message=exec_result.get("error"),
-                execution_duration_ms=exec_result.get("duration_ms", 0),
-                backup_id=backup_record.id if backup_record else None,
-                executed_at=datetime.now(timezone.utc),
-            )
-            db.add(result_record)
+                # Store pre-change backup if obtained (Contract C10)
+                backup_record = None
+                if exec_result.get("pre_change_backup") and not exec_result["pre_change_backup"].startswith("[Backup failed"):
+                    backup_record = ConfigBackup(
+                        device_id=device.id,
+                        config_text=exec_result["pre_change_backup"],
+                        backup_type="pre_change",
+                        job_id=job.id,
+                        created_at=datetime.now(timezone.utc),
+                    )
+                    db.add(backup_record)
+                    db.flush()
 
-            if is_success:
-                job.success_count += 1
+                # Create ConfigResult
+                is_success = exec_result["status"] == "success"
+                result_record = ConfigResult(
+                    job_id=job.id,
+                    device_id=device.id,
+                    status="success" if is_success else "failed",
+                    rendered_config=rendered_config,
+                    output_log=exec_result.get("output_log", ""),
+                    error_message=exec_result.get("error"),
+                    execution_duration_ms=exec_result.get("duration_ms", 0),
+                    backup_id=backup_record.id if backup_record else None,
+                    executed_at=datetime.now(timezone.utc),
+                )
+                db.add(result_record)
+
+                if is_success:
+                    job.success_count += 1
+                else:
+                    job.failed_count += 1
+
+                db.commit()
+
+            # Finalize job status
+            finish_time = datetime.now(timezone.utc)
+            job.completed_at = finish_time
+
+            if job.failed_count == 0 and job.success_count > 0:
+                job.status = "completed"
+            elif job.success_count > 0 and job.failed_count > 0:
+                job.status = "partially_failed"
             else:
-                job.failed_count += 1
+                job.status = "failed"
 
             db.commit()
+            logger.info(f"Finished config job {job_id_str}: Status={job.status}, Success={job.success_count}, Failed={job.failed_count}")
 
-        # Finalize job status
-        finish_time = datetime.now(timezone.utc)
-        job.completed_at = finish_time
-
-        if job.failed_count == 0 and job.success_count > 0:
-            job.status = "completed"
-        elif job.success_count > 0 and job.failed_count > 0:
-            job.status = "partially_failed"
-        else:
+            return {
+                "job_id": job_id_str,
+                "status": job.status,
+                "success_count": job.success_count,
+                "failed_count": job.failed_count,
+            }
+        except Exception as task_exc:
+            logger.exception(f"Unhandled error during config job {job_id_str}: {task_exc}")
             job.status = "failed"
+            job.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            return {
+                "job_id": job_id_str,
+                "status": "failed",
+                "error": str(task_exc),
+            }
 
-        db.commit()
-        logger.info(f"Finished config job {job_id_str}: Status={job.status}, Success={job.success_count}, Failed={job.failed_count}")
-
-        return {
-            "job_id": job_id_str,
-            "status": job.status,
-            "success_count": job.success_count,
-            "failed_count": job.failed_count,
-        }

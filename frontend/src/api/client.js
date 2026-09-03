@@ -56,7 +56,7 @@ export const authApi = {
 export const alertsApi = {
   list: (params) => api.get('/alerts', { params }),
   summary: () => api.get('/alerts/stats/summary'),
-  acknowledge: (id, note) => api.post(`/alerts/${id}/ack`, { note }),
+  acknowledge: (id, note) => api.post(`/alerts/${id}/ack`, { comment: note }),
 };
 
 export const devicesApi = {
@@ -68,6 +68,7 @@ export const devicesApi = {
 
 export const ticketsApi = {
   list: (params) => api.get('/tickets', { params }),
+  summary: () => api.get('/tickets/stats/summary'),
   get: (id) => api.get(`/tickets/${id}`),
   update: (id, data) => api.put(`/tickets/${id}`, data),
   assign: (id, engineerId) => api.post(`/tickets/${id}/assign`, { engineer_id: engineerId }),

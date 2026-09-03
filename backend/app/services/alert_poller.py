@@ -101,6 +101,13 @@ class AlertPollerService:
                     db.add(history_entry)
                     logger.info(f"Alert {alert.id} ({rule_name}) changed status to {current_status}")
 
+                    if current_status == "active":
+                        try:
+                            from app.services.ticket_service import TicketService
+                            TicketService().create_ticket_from_alert(db, alert)
+                        except Exception as ticket_exc:
+                            logger.warning(f"Could not auto-create ticket for transitioned alert {alert.id}: {ticket_exc}")
+
                 processed_alerts.append(alert)
             else:
                 # New alert — create record
@@ -128,6 +135,15 @@ class AlertPollerService:
                 )
                 db.add(history_entry)
                 logger.info(f"Created new alert {new_alert.id} ({rule_name}) on device {device_hostname}")
+
+                # Automatically trigger incident ticket creation and engineer assignment (C-8)
+                if current_status == "active":
+                    try:
+                        from app.services.ticket_service import TicketService
+                        TicketService().create_ticket_from_alert(db, new_alert)
+                    except Exception as ticket_exc:
+                        logger.warning(f"Could not auto-create ticket for new alert {new_alert.id}: {ticket_exc}")
+
                 processed_alerts.append(new_alert)
 
         db.commit()

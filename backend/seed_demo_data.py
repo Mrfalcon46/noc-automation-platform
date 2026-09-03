@@ -104,6 +104,18 @@ def init_and_seed():
                 db.add(eng)
                 print(f"  + Registered Engineer: {e['name']} ({'On-Call' if e['is_on_call'] else 'Active'})")
 
+            # Also ensure a system login account exists for each engineer
+            if not db.scalar(select(User).where(User.email == e["email"])):
+                usr = User(
+                    email=e["email"],
+                    full_name=e["name"],
+                    hashed_password=hash_password("Engineer123!"),
+                    role=UserRole.ENGINEER,
+                    is_active=True,
+                )
+                db.add(usr)
+                print(f"  + Provisioned User Account: {e['email']} (password: Engineer123!)")
+
         # 5. Config Templates
         for tmpl_data in DEFAULT_TEMPLATES.values():
             if not db.scalar(select(ConfigTemplate).where(ConfigTemplate.name == tmpl_data["name"])):

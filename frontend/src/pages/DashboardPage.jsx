@@ -9,6 +9,7 @@ export const DashboardPage = () => {
   const [summary, setSummary] = useState({ critical: 0, warning: 0, ok: 0 });
   const [alerts, setAlerts] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const [deviceCount, setDeviceCount] = useState(0);
   const [onCallEngineer, setOnCallEngineer] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -16,11 +17,12 @@ export const DashboardPage = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [sumRes, alertsRes, ticketsRes, devRes, engRes] = await Promise.all([
+      const [sumRes, alertsRes, ticketsRes, ticketSumRes, devRes, engRes] = await Promise.all([
         alertsApi.summary().catch(() => ({ data: { critical: 0, warning: 0, ok: 0 } })),
         alertsApi.list({ limit: 5 }).catch(() => ({ data: { items: [] } })),
         ticketsApi.list({ limit: 5, status: 'open' }).catch(() => ({ data: { items: [] } })),
-        devicesApi.list({ limit: 1 }).catch(() => ({ data: { total: 0 } })),
+        ticketsApi.summary().catch(() => ({ data: { open: 0, assigned: 0, in_progress: 0, resolved: 0, closed: 0 } })),
+        devicesApi.list().catch(() => ({ data: [] })),
         engineersApi.list().catch(() => ({ data: { items: [] } })),
       ]);
 
@@ -31,8 +33,12 @@ export const DashboardPage = () => {
       });
       setAlerts(Array.isArray(alertsRes.data) ? alertsRes.data : (alertsRes.data?.items || []));
       setTickets(Array.isArray(ticketsRes.data) ? ticketsRes.data : (ticketsRes.data?.items || []));
+
+      const openCount = (ticketSumRes.data?.open ?? 0) + (ticketSumRes.data?.assigned ?? 0) + (ticketSumRes.data?.in_progress ?? 0);
+      setOpenTicketsCount(openCount);
+
       const rawDevices = Array.isArray(devRes.data) ? devRes.data : (devRes.data?.items || []);
-      setDeviceCount(rawDevices.length || devRes.data?.total || 0);
+      setDeviceCount(devRes.data?.total ?? rawDevices.length);
 
       const engineers = Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []);
       const onCall = engineers.find((e) => e.is_on_call);
@@ -92,7 +98,7 @@ export const DashboardPage = () => {
         />
         <StatCard
           title="Open Tickets"
-          value={tickets.length}
+          value={openTicketsCount}
           subtitle="Automated incident queue"
           icon={FileText}
           color="#3b82f6"
