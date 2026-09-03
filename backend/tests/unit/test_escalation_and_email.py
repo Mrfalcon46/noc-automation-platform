@@ -70,10 +70,9 @@ def test_escalation_task_escalates_breached_p1_ticket():
         t2_id = t2_eng.id
 
     with patch("app.tasks.escalation_tasks.SessionLocal", SessionClass):
-        with patch("app.tasks.escalation_tasks.EvolutionAPIClient.sync_send_text", return_value={"status": "sent"}):
-            result = check_unacknowledged_tickets_escalation()
-            assert result["status"] == "success"
-            assert result["escalated_tickets_count"] >= 1
+        result = check_unacknowledged_tickets_escalation()
+        assert result["status"] == "success"
+        assert result["escalated_tickets_count"] >= 1
 
     with SessionClass() as db:
         refreshed_ticket = db.get(Ticket, tid)

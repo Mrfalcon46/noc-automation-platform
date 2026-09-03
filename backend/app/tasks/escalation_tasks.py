@@ -17,7 +17,6 @@ from app.core.logging import get_logger
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket, TicketAssignment, TicketComment
 from app.services.email_service import EmailService
-from app.services.whatsapp import EvolutionAPIClient
 
 logger = get_logger("tasks.escalation")
 
@@ -126,31 +125,7 @@ def check_unacknowledged_tickets_escalation() -> dict:
             db.add(comment)
             db.commit()
 
-            # Dispatch Urgent Escalation WhatsApp Alert
-            device_str = f"{ticket.device.hostname} ({ticket.device.ip_address})" if ticket.device else "Network Infrastructure"
-            escalation_msg = f"""🚨 *SLA ESCALATION NOTICE* 🚨
-
-Incident *#{ticket.id} ({ticket.ticket_number})* has breached the SLA acknowledgement window (> {threshold}m).
-
-⚡ *Priority:* {ticket.priority}
-📍 *Device:* {device_str}
-⚠️ *Issue:* {ticket.title}
-🕒 *Unacknowledged Age:* {age_minutes} minutes
-👨‍💻 *Escalated Assignee:* {escalation_eng.name}
-
-----------------------------------------
-👉 Reply *ACK {ticket.id}* to take ownership
-👉 Reply *RESOLVE {ticket.id}* to close
-"""
-            if escalation_eng.phone:
-                try:
-                    client = EvolutionAPIClient()
-                    client.sync_send_text(escalation_eng.phone, escalation_msg)
-                    logger.info(f"Escalation WhatsApp alert sent to {escalation_eng.name} ({escalation_eng.phone})")
-                except Exception as wa_err:
-                    logger.warning(f"Could not send escalation WhatsApp to {escalation_eng.phone}: {wa_err}")
-
-            # Also dispatch Email alert to escalation engineer
+            # Dispatch Email alert to escalation engineer
             if escalation_eng.email:
                 try:
                     email_service = EmailService()

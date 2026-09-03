@@ -173,8 +173,8 @@ async def create_ticket(
             )
         )
         try:
-            from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
-            dispatch_ticket_whatsapp_notification.delay(ticket.id)
+            from app.tasks.notification_tasks import dispatch_incident_notification
+            dispatch_incident_notification.delay(ticket.id)
         except Exception:
             pass
 
@@ -362,10 +362,10 @@ async def assign_ticket_engineer(
     db.add(comment)
     await db.flush()
 
-    # Dispatch WhatsApp notification to assigned engineer
+    # Dispatch notification to assigned engineer
     try:
-        from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
-        dispatch_ticket_whatsapp_notification.delay(ticket.id)
+        from app.tasks.notification_tasks import dispatch_incident_notification
+        dispatch_incident_notification.delay(ticket.id)
     except Exception:
         pass
 

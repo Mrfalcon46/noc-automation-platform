@@ -125,14 +125,14 @@ class TicketService:
         db.add(comment)
         db.commit()
 
-        # Dispatch WhatsApp notification if assigned (skipped for in-memory unit test databases)
+        # Dispatch incident notification if assigned (skipped for in-memory unit test databases)
         is_memory_db = db.bind and ":memory:" in str(db.bind.url)
-        if not is_memory_db and engineer and engineer.phone:
+        if not is_memory_db and engineer and engineer.email:
             try:
-                from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
-                dispatch_ticket_whatsapp_notification.delay(ticket.id)
+                from app.tasks.notification_tasks import dispatch_incident_notification
+                dispatch_incident_notification.delay(ticket.id)
             except Exception as notify_exc:
-                logger.warning(f"Could not enqueue WhatsApp alert for ticket {ticket.id}: {notify_exc}")
+                logger.warning(f"Could not enqueue notification alert for ticket {ticket.id}: {notify_exc}")
 
         logger.info(f"Created ticket {ticket.ticket_number} (ID: {ticket.id}) assigned to {engineer.name if engineer else 'Unassigned'}")
         return ticket
@@ -200,14 +200,14 @@ class TicketService:
         db.add(comment)
         db.commit()
 
-        # Dispatch WhatsApp notification if assigned (skipped for in-memory unit test databases)
+        # Dispatch incident notification if assigned (skipped for in-memory unit test databases)
         is_memory_db = db.bind and ":memory:" in str(db.bind.url)
-        if not is_memory_db and assigned_engineer and assigned_engineer.phone:
+        if not is_memory_db and assigned_engineer and assigned_engineer.email:
             try:
-                from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
-                dispatch_ticket_whatsapp_notification.delay(ticket.id)
+                from app.tasks.notification_tasks import dispatch_incident_notification
+                dispatch_incident_notification.delay(ticket.id)
             except Exception as notify_exc:
-                logger.warning(f"Could not enqueue WhatsApp alert for ticket {ticket.id}: {notify_exc}")
+                logger.warning(f"Could not enqueue notification alert for ticket {ticket.id}: {notify_exc}")
 
         return ticket
 

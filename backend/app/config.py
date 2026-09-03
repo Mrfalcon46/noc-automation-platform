@@ -79,15 +79,7 @@ class Settings(BaseSettings):
     ALERT_POLL_INTERVAL_SECONDS: int = 60
     DEVICE_SYNC_INTERVAL_SECONDS: int = 300
 
-    # ── WhatsApp Gateway (Evolution API) ─────────────────────────
-    WHATSAPP_GATEWAY_URL: str = "http://whatsapp-gateway:8080"
-    WHATSAPP_GATEWAY_KEY: str = "noc_gateway_secret_key"
-    WHATSAPP_INSTANCE_NAME: str = "noc-alerts"
-    EVOLUTION_API_URL: str = "http://whatsapp-gateway:8080"
-    EVOLUTION_API_KEY: str = "noc_gateway_secret_key"
-    EVOLUTION_INSTANCE_NAME: str = "noc-alerts"
-
-    # ── Email Fallback (SMTP) ────────────────────────────────────
+    # ── Incident Notifications (SMTP Email) ──────────────────────
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
@@ -111,13 +103,6 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ENCRYPTION_KEY must be a valid Fernet key via environment. Generate with: "
                 'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
-            )
-        # Validate WhatsApp gateway key is not empty or generic placeholder (C-6 hardening)
-        _insecure_gateway_keys = {"", "change-me", "your-api-key"}
-        if self.WHATSAPP_GATEWAY_KEY in _insecure_gateway_keys:
-            raise ValueError(
-                "WHATSAPP_GATEWAY_KEY cannot be an empty or generic placeholder. "
-                'Generate with: python -c "import secrets; print(secrets.token_urlsafe(32))"'
             )
         return self
 

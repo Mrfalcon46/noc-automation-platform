@@ -1,5 +1,5 @@
 """
-Unit tests for Celery dispatch_ticket_whatsapp_notification task.
+Unit tests for Celery incident notification task.
 """
 
 from unittest.mock import MagicMock, patch
@@ -8,7 +8,7 @@ import pytest
 from app.core.database import Base
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket, TicketAssignment
-from app.tasks.notification_tasks import dispatch_ticket_whatsapp_notification
+from app.tasks.notification_tasks import dispatch_incident_notification
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -24,7 +24,7 @@ def memory_db():
     Base.metadata.drop_all(engine)
 
 
-def test_dispatch_ticket_whatsapp_notification_success(memory_db):
+def test_dispatch_incident_notification_success(memory_db):
     session, SessionClass = memory_db
 
     # Seed engineer and ticket
@@ -42,11 +42,11 @@ def test_dispatch_ticket_whatsapp_notification_success(memory_db):
 
     with (
         patch("app.tasks.notification_tasks.SessionLocal", SessionClass),
-        patch("app.tasks.notification_tasks.EvolutionAPIClient.sync_send_text", return_value={"status": "sent"}),
+        patch("app.services.email_service.EmailService.sync_send_ticket_email_alert", return_value={"status": "sent"}),
     ):
-        result = dispatch_ticket_whatsapp_notification.apply(args=[ticket.id]).get()
+        result = dispatch_incident_notification.apply(args=[ticket.id]).get()
         assert result["status"] == "sent"
-        assert result["recipient"] == "+15551234567"
+        assert result["recipient"] == "alice@noc.local"
 
         # Verify DB ticket status
         with SessionClass() as check_session:

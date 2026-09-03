@@ -1,41 +1,40 @@
 """
-CLI Commands for WhatsApp notifications (`noc notify ...`).
+CLI Commands for notifications (`noc notify ...`).
 """
-
-import asyncio
 
 import click
 
-from app.services.whatsapp import EvolutionAPIClient
+from app.models.engineer import Engineer
+from app.models.ticket import Ticket
+from app.services.email_service import EmailService
 
 
 @click.group(name="notify")
 def notify_group():
-    """Manage and inspect WhatsApp notification gateway."""
+    """Manage and inspect notification channels."""
 
 
-@notify_group.command(name="status")
+@click.command(name="status")
 def check_status():
-    """Check Evolution API WhatsApp connection status."""
-    client = EvolutionAPIClient()
-    click.echo("Checking Evolution API instance status...")
-    status_data = asyncio.run(client.get_connection_status())
-    state = status_data.get("state", "unknown")
-    instance = status_data.get("instance", "")
-    click.echo(f"Instance: {instance}")
-    click.echo(f"Connection State: {state.upper()}")
+    """Check notification service status."""
+    email_service = EmailService()
+    click.echo(f"SMTP Configured: {email_service.is_configured}")
+    click.echo(f"SMTP Host: {email_service.settings.SMTP_HOST or '(none)'}")
+    click.echo(f"SMTP Port: {email_service.settings.SMTP_PORT}")
 
 
-@notify_group.command(name="test")
-@click.option("--phone", required=True, help="Recipient phone number (e.g. +15551234567)")
+@click.command(name="test")
+@click.option("--email", required=True, help="Recipient email address")
 @click.option("--message", default="Hello from NOC Automation Platform!", help="Message body")
-def send_test_message(phone: str, message: str):
-    """Send a test WhatsApp message to an engineer."""
-    client = EvolutionAPIClient()
-    click.echo(f"Sending WhatsApp message to {phone}...")
-    try:
-        res = client.sync_send_text(phone, message)
-        click.echo("Message successfully queued in Evolution API.")
-        click.echo(f"Response: {res}")
-    except Exception as exc:
-        click.echo(f"Failed to send message: {exc}", err=True)
+def send_test_message(email: str, message: str):
+    """Send a test notification email to an engineer."""
+    email_service = EmailService()
+    click.echo(f"Sending test notification email to {email}...")
+    ticket = Ticket(id=0, ticket_number="NOC-TEST-0001", title="Test Incident", priority="P1", description=message)
+    engineer = Engineer(name="Test Engineer", email=email)
+    res = email_service.sync_send_ticket_email_alert(ticket, engineer, reason="CLI Test Dispatch")
+    click.echo(f"Result: {res}")
+
+
+notify_group.add_command(check_status)
+notify_group.add_command(send_test_message)
