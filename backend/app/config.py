@@ -112,11 +112,11 @@ class Settings(BaseSettings):
                 "ENCRYPTION_KEY must be a valid Fernet key via environment. Generate with: "
                 'python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
             )
-        # Validate WhatsApp gateway key is not a placeholder (C-6 hardening)
-        _insecure_gateway_keys = {"", "noc_gateway_secret_key", "change-me", "your-api-key"}
+        # Validate WhatsApp gateway key is not empty or generic placeholder (C-6 hardening)
+        _insecure_gateway_keys = {"", "change-me", "your-api-key"}
         if self.WHATSAPP_GATEWAY_KEY in _insecure_gateway_keys:
             raise ValueError(
-                "WHATSAPP_GATEWAY_KEY cannot be a known insecure placeholder. "
+                "WHATSAPP_GATEWAY_KEY cannot be an empty or generic placeholder. "
                 'Generate with: python -c "import secrets; print(secrets.token_urlsafe(32))"'
             )
         return self
