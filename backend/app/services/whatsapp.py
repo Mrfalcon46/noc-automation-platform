@@ -38,9 +38,9 @@ class EvolutionAPIClient:
         instance_name: str | None = None,
     ):
         settings = get_settings()
-        self.base_url = (base_url or settings.EVOLUTION_API_URL).rstrip("/")
-        self.api_key = api_key or settings.EVOLUTION_API_KEY
-        self.instance = instance_name or settings.EVOLUTION_INSTANCE_NAME
+        self.base_url = (base_url or settings.EVOLUTION_API_URL or settings.WHATSAPP_GATEWAY_URL).rstrip("/")
+        self.api_key = api_key or settings.EVOLUTION_API_KEY or settings.WHATSAPP_GATEWAY_KEY
+        self.instance = instance_name or settings.EVOLUTION_INSTANCE_NAME or settings.WHATSAPP_INSTANCE_NAME
         self.headers = {
             "apikey": self.api_key,
             "apiKey": self.api_key,

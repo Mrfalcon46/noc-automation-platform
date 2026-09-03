@@ -132,6 +132,8 @@ services:
       - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
+      - WHATSAPP_GATEWAY_URL=http://whatsapp-gateway:8080
+      - "WHATSAPP_GATEWAY_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}"
       - EVOLUTION_API_URL=http://whatsapp-gateway:8080
       - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}"
       - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
@@ -167,6 +169,8 @@ services:
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
+      - WHATSAPP_GATEWAY_URL=http://whatsapp-gateway:8080
+      - "WHATSAPP_GATEWAY_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}"
       - EVOLUTION_API_URL=http://whatsapp-gateway:8080
       - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}"
       - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}

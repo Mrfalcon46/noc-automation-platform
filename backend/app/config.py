@@ -81,10 +81,10 @@ class Settings(BaseSettings):
 
     # ── WhatsApp Gateway (Evolution API) ─────────────────────────
     WHATSAPP_GATEWAY_URL: str = "http://whatsapp-gateway:8080"
-    WHATSAPP_GATEWAY_KEY: str = "wh_sec_dev_gateway_key_32_chars_minimum"
+    WHATSAPP_GATEWAY_KEY: str = "noc_gateway_secret_key"
     WHATSAPP_INSTANCE_NAME: str = "noc-alerts"
     EVOLUTION_API_URL: str = "http://whatsapp-gateway:8080"
-    EVOLUTION_API_KEY: str = "wh_sec_dev_gateway_key_32_chars_minimum"
+    EVOLUTION_API_KEY: str = "noc_gateway_secret_key"
     EVOLUTION_INSTANCE_NAME: str = "noc-alerts"
 
     # ── Email Fallback (SMTP) ────────────────────────────────────

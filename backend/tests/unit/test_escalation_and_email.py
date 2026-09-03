@@ -3,9 +3,8 @@ Unit tests for Email fallback service and SLA Escalation tasks.
 """
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from app.core.database import SessionLocal
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket, TicketAssignment
 from app.services.email_service import EmailService
