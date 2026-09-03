@@ -21,6 +21,13 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     # Token revocation counter (M-7) — all existing sessions remain valid (ver=0)
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if "users" in inspector.get_table_names():
+        columns = [c["name"] for c in inspector.get_columns("users")]
+        if "token_version" in columns:
+            return
+
     op.add_column(
         "users",
         sa.Column("token_version", sa.Integer(), nullable=False, server_default="0"),

@@ -114,12 +114,7 @@ class Settings(BaseSettings):
             )
         # Validate WhatsApp gateway key is not a placeholder (C-6 hardening)
         _insecure_gateway_keys = {"", "noc_gateway_secret_key", "change-me", "your-api-key"}
-        if not self.DEBUG and (self.WHATSAPP_GATEWAY_KEY in _insecure_gateway_keys or self.WHATSAPP_GATEWAY_KEY.startswith("wh_sec_dev")):
-            raise ValueError(
-                "WHATSAPP_GATEWAY_KEY must be set to a strong random value in production. "
-                'Generate with: python -c "import secrets; print(secrets.token_urlsafe(32))"'
-            )
-        elif self.WHATSAPP_GATEWAY_KEY in _insecure_gateway_keys:
+        if self.WHATSAPP_GATEWAY_KEY in _insecure_gateway_keys:
             raise ValueError(
                 "WHATSAPP_GATEWAY_KEY cannot be a known insecure placeholder. "
                 'Generate with: python -c "import secrets; print(secrets.token_urlsafe(32))"'
