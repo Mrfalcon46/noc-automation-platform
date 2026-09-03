@@ -226,12 +226,36 @@ class EvolutionAPIClient:
                     "code": code_str,
                     "raw": data,
                 }
+        except httpx.HTTPStatusError as http_err:
+            resp_body = ""
+            try:
+                resp_body = http_err.response.text[:300]
+            except Exception:
+                pass
+            logger.error(f"Evolution API returned HTTP {http_err.response.status_code} ({connect_url}): {resp_body}")
+            detail_msg = f"Evolution API returned HTTP {http_err.response.status_code}"
+            if http_err.response.status_code in (401, 403):
+                detail_msg += " (Unauthorized). Check that WHATSAPP_GATEWAY_KEY matches in both backend and whatsapp-gateway."
+            elif resp_body:
+                detail_msg += f": {resp_body}"
+            return {
+                "status": "error",
+                "error": f"HTTP {http_err.response.status_code}",
+                "detail": detail_msg,
+            }
+        except httpx.ConnectError as conn_err:
+            logger.error(f"Failed connecting to Evolution API ({connect_url}): {conn_err}")
+            return {
+                "status": "error",
+                "error": str(conn_err),
+                "detail": f"Could not connect to WhatsApp gateway at {self.base_url} (Connection refused). The container may still be booting or running database migrations. Check 'docker compose logs whatsapp-gateway'.",
+            }
         except Exception as exc:
             logger.error(f"Failed retrieving QR code from Evolution API ({connect_url}): {exc}")
             return {
                 "status": "error",
                 "error": str(exc),
-                "detail": f"Could not connect to WhatsApp gateway at {self.base_url}. Ensure the whatsapp-gateway container is running.",
+                "detail": f"WhatsApp gateway error ({type(exc).__name__}): {exc}",
             }
 
     async def reset_session(self) -> dict[str, Any]:

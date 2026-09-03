@@ -81,10 +81,11 @@ services:
     restart: unless-stopped
     environment:
       SERVER_TYPE: http
+      PORT: 8080
       SERVER_PORT: 8080
       SERVER_URL: ${WHATSAPP_GATEWAY_URL:-http://whatsapp-gateway:8080}
       AUTHENTICATION_TYPE: apikey
-      AUTHENTICATION_API_KEY: "${WHATSAPP_GATEWAY_KEY:?Error: WHATSAPP_GATEWAY_KEY is required}"
+      AUTHENTICATION_API_KEY: "${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}"
       DATABASE_ENABLED: "true"
       DATABASE_PROVIDER: postgresql
       DATABASE_URL: "postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}?schema=evolution"
@@ -132,7 +133,7 @@ services:
       - CELERY_BROKER_URL=redis://redis-broker:6379/0
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - EVOLUTION_API_URL=http://whatsapp-gateway:8080
-      - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:?Error: WHATSAPP_GATEWAY_KEY is required}"
+      - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}"
       - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
@@ -167,7 +168,7 @@ services:
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
       - EVOLUTION_API_URL=http://whatsapp-gateway:8080
-      - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:?Error: WHATSAPP_GATEWAY_KEY is required}"
+      - "EVOLUTION_API_KEY=${WHATSAPP_GATEWAY_KEY:-noc_gateway_secret_key}"
       - EVOLUTION_INSTANCE_NAME=${WHATSAPP_INSTANCE_NAME:-noc-alerts}
     depends_on:
       db:
