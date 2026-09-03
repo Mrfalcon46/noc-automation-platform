@@ -59,10 +59,24 @@ def dispatch_ticket_whatsapp_notification(self, ticket_id: int) -> dict:
             ).scalar_one_or_none()
 
         if not engineer or not engineer.phone:
-            logger.info(f"Ticket {ticket.ticket_number} has no assigned engineer with a phone number. Skipping.")
-            ticket.notification_status = "skipped"
+            logger.info(f"Ticket {ticket.ticket_number} has no assigned engineer with a phone number. Triggering email fallback.")
+            ticket.notification_status = "failed"
+            if engineer and engineer.email:
+                from app.models.ticket import TicketComment
+                from app.services.email_service import EmailService
+                email_res = EmailService().sync_send_ticket_email_alert(
+                    ticket=ticket,
+                    engineer=engineer,
+                    reason="Assigned engineer has no mobile phone number configured",
+                )
+                comment = TicketComment(
+                    ticket_id=ticket.id,
+                    comment=f"[Notification Fallback] No phone number for {engineer.name}; sent email alert to {engineer.email} (status: {email_res.get('status')}).",
+                    is_internal=True,
+                )
+                db.add(comment)
             db.commit()
-            return {"status": "skipped", "reason": "No engineer phone number"}
+            return {"status": "fallback_email", "reason": "No engineer phone number"}
 
         client = EvolutionAPIClient()
         message_text = client.format_ticket_message(
@@ -86,7 +100,27 @@ def dispatch_ticket_whatsapp_notification(self, ticket_id: int) -> dict:
                 logger.info(f"Scheduling retry in {countdown} seconds...")
                 raise self.retry(exc=exc, countdown=countdown)
             else:
-                logger.error(f"Max retries reached. WhatsApp notification failed for Ticket {ticket.ticket_number}")
+                logger.error(f"Max retries reached. WhatsApp notification failed for Ticket {ticket.ticket_number}. Triggering email fallback.")
                 ticket.notification_status = "failed"
+
+                # Trigger Email Fallback
+                from app.models.ticket import TicketComment
+                from app.services.email_service import EmailService
+                email_service = EmailService()
+                email_res = email_service.sync_send_ticket_email_alert(
+                    ticket=ticket,
+                    engineer=engineer,
+                    reason=f"WhatsApp delivery failed: {exc}",
+                )
+
+                comment = TicketComment(
+                    ticket_id=ticket.id,
+                    comment=(
+                        f"[Notification Fallback] WhatsApp alert delivery to {engineer.name} ({engineer.phone}) "
+                        f"failed: {exc}. Dispatched email alert to {engineer.email} (status: {email_res.get('status')})."
+                    ),
+                    is_internal=True,
+                )
+                db.add(comment)
                 db.commit()
-                return {"status": "failed", "error": str(exc)}
+                return {"status": "failed", "error": str(exc), "email_fallback": email_res}

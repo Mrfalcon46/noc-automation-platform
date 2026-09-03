@@ -61,6 +61,10 @@ celery_app.conf.update(
             "task": "app.tasks.device_tasks.sync_devices",
             "schedule": settings.DEVICE_SYNC_INTERVAL_SECONDS,
         },
+        "escalate-unacknowledged-tickets": {
+            "task": "app.tasks.escalation_tasks.check_unacknowledged_tickets_escalation",
+            "schedule": 120.0,
+        },
     },
 
     # Worker settings

@@ -63,7 +63,7 @@ class EvolutionAPIClient:
 
         return f"""{priority_icon} *NOC INCIDENT ALERT* {priority_icon}
 
-🎫 *Ticket:* {ticket.ticket_number}
+🎫 *Ticket:* #{ticket.id} ({ticket.ticket_number})
 ⚡ *Priority:* {ticket.priority}
 📍 *Device:* {device_str}
 ⚠️ *Incident:* {rule_str}
@@ -73,9 +73,9 @@ class EvolutionAPIClient:
 
 ----------------------------------------
 *Reply with an action:*
-👉 *ACK {ticket.ticket_number}* — Acknowledge & take ownership
-👉 *PROG {ticket.ticket_number}* — Mark investigation In-Progress
-👉 *RESOLVE {ticket.ticket_number}* — Mark incident Resolved
+👉 *ACK {ticket.id}* (or *ACK {ticket.ticket_number}*) — Acknowledge & take ownership
+👉 *PROG {ticket.id}* — Mark In-Progress
+👉 *RESOLVE {ticket.id}* — Mark Resolved
 """
 
     # ── Async Methods (FastAPI path) ─────────────────────────────

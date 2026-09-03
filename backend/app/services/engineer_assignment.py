@@ -122,17 +122,17 @@ class EngineerAssignmentEngine:
                     logger.info(f"Assigned to {engineer.name} via Rule '{rule.name}' (Tier {rule.target_tier} Pool)")
                     return engineer, f"Rule: {rule.name} (Tier {rule.target_tier})"
 
-        # 2. Fallback 1: On-call engineer
+        # 2. Fallback 1: Active On-call engineer
         on_call_engineer = self._get_least_loaded_engineer(db, on_call_only=True)
         if on_call_engineer:
             logger.info(f"Assigned to {on_call_engineer.name} via On-Call Fallback")
             return on_call_engineer, "Default On-Call Dispatch"
 
-        # 3. Fallback 2: Any active engineer with least load
+        # 3. Fallback 2: Schedule gap — Any active engineer with least load
         fallback_engineer = self._get_least_loaded_engineer(db)
         if fallback_engineer:
-            logger.info(f"Assigned to {fallback_engineer.name} via Least-Loaded Fallback")
-            return fallback_engineer, "Default Least-Loaded Assignment"
+            logger.warning(f"No on-call engineer found! Assigned to {fallback_engineer.name} via Schedule-Gap Fallback")
+            return fallback_engineer, "Schedule-Gap Fallback (No On-Call Engineer Found)"
 
         logger.warning("No available active engineers found for automated assignment")
         return None, "Unassigned — No Available Engineers"

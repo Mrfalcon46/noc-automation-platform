@@ -214,18 +214,19 @@ async def process_whatsapp_webhook(
     remote_jid = key.get("remoteJid", "")
     sender_phone = clean_phone_number(remote_jid.split("@")[0])
 
-    # Extract text content
+    # Extract text content and normalize
     msg_obj = data.get("message", {})
-    text_content = (
+    raw_text = (
         msg_obj.get("conversation")
         or msg_obj.get("extendedTextMessage", {}).get("text")
         or data.get("body", "")
     ).strip()
 
-    if not text_content:
+    if not raw_text:
         return {"status": "ignored", "reason": "No text content found in message"}
 
-    logger.info(f"Inbound WhatsApp message from {sender_phone}: '{text_content}'")
+    logger.info(f"Inbound WhatsApp message from {sender_phone}: '{raw_text}'")
+    lower_text = raw_text.lower()
 
     # Look up engineer by sender phone
     engineer_res = await db.execute(
@@ -234,25 +235,37 @@ async def process_whatsapp_webhook(
     engineer = engineer_res.scalar_one_or_none()
     engineer_name = engineer.name if engineer else f"Engineer (+{sender_phone})"
 
-    # Parse Command Patterns:
-    # 1. ACK NOC-YYYY-XXXX or ACK
-    # 2. PROG NOC-YYYY-XXXX or PROG
-    # 3. RESOLVE NOC-YYYY-XXXX or RESOLVE
-    ticket_match = re.search(r"NOC-\d{4}-\d{4}", text_content, re.IGNORECASE)
-    upper_text = text_content.upper()
+    # 1. Parse Ticket Identifier:
+    # Pattern A: Full ticket number e.g. NOC-2026-0001
+    # Pattern B: Explicit ID e.g. ACK 42, ACK #42, ACK-42, #42
+    ticket_num_match = re.search(r"NOC-\d{4}-\d+", raw_text, re.IGNORECASE)
+    ticket_id_match = re.search(r"(?:ack|prog|progress|resolve|fix|close|done|#)\s*[-#]?\s*(\d+)", lower_text)
 
     ticket: Ticket | None = None
-    if ticket_match:
-        ticket_number = ticket_match.group(0).upper()
+    if ticket_num_match:
+        ticket_number = ticket_num_match.group(0).upper()
         ticket_res = await db.execute(
             select(Ticket)
             .options(selectinload(Ticket.alert))
             .where(Ticket.ticket_number == ticket_number)
         )
         ticket = ticket_res.scalar_one_or_none()
-    elif engineer:
-        # If no ticket number in text, find latest active ticket assigned to this engineer
-        ticket_res = await db.execute(
+    elif ticket_id_match:
+        try:
+            tid = int(ticket_id_match.group(1))
+            ticket_res = await db.execute(
+                select(Ticket)
+                .options(selectinload(Ticket.alert))
+                .where(Ticket.id == tid)
+            )
+            ticket = ticket_res.scalar_one_or_none()
+        except (ValueError, TypeError):
+            pass
+
+    # 2. Ambiguity resolution if no specific ticket ID was provided in message
+    if not ticket and engineer:
+        # Find all active tickets currently assigned to this engineer
+        active_res = await db.execute(
             select(Ticket)
             .options(selectinload(Ticket.alert))
             .join(Ticket.assignments)
@@ -262,70 +275,121 @@ async def process_whatsapp_webhook(
             )
             .order_by(Ticket.created_at.desc())
         )
-        ticket = ticket_res.scalars().first()
+        active_tickets = active_res.scalars().all()
+
+        if len(active_tickets) == 1:
+            # Unambiguous: exactly one active ticket for this engineer
+            ticket = active_tickets[0]
+        elif len(active_tickets) > 1:
+            # Ambiguous: multiple active tickets. Do NOT guess!
+            tickets_list_str = "\n".join(
+                [f"• *#{t.id}* ({t.ticket_number}) — {t.title[:32]}" for t in active_tickets[:4]]
+            )
+            ambiguous_prompt = (
+                f"⚠️ *Multiple Active Incidents Found*\n"
+                f"Hi {engineer_name}, you currently have {len(active_tickets)} active tickets:\n\n"
+                f"{tickets_list_str}\n\n"
+                f"👉 Please reply with the ticket ID:\n"
+                f"*ACK {active_tickets[0].id}* (or *ACK {active_tickets[0].ticket_number}*)"
+            )
+            if sender_phone:
+                try:
+                    client = EvolutionAPIClient()
+                    await client.send_text(sender_phone, ambiguous_prompt)
+                except Exception as send_err:
+                    logger.warning(f"Could not send disambiguation reply to {sender_phone}: {send_err}")
+            return {
+                "status": "ambiguous",
+                "message": "Multiple active tickets found. Prompted engineer for specific ID.",
+                "active_count": len(active_tickets),
+            }
 
     if not ticket:
-        logger.warning(f"Could not correlate WhatsApp message '{text_content}' with an active ticket")
+        logger.warning(f"Could not correlate WhatsApp message '{raw_text}' with an active ticket")
+        if sender_phone:
+            try:
+                client = EvolutionAPIClient()
+                await client.send_text(sender_phone, "ℹ️ No matching active incident ticket found. Please provide the Ticket ID (e.g., *ACK 42*).")
+            except Exception:
+                pass
         return {"status": "unmatched", "message": "No matching active ticket found"}
 
     now = datetime.now(timezone.utc)
     action_taken = ""
     reply_msg = ""
 
-    if "ACK" in upper_text:
-        ticket.status = "in_progress"
-        ticket.updated_at = now
-        action_taken = "Acknowledged and moved to In-Progress"
+    # 3. Fuzzy Keyword Matching
+    is_ack = bool(re.search(r"\b(ack|acknowledge|acknowledged|i'?m on it|im on it|on it|taking it|working on it|got it)\b", lower_text))
+    is_prog = bool(re.search(r"\b(prog|progress|in progress|investigating|troubleshooting|analyzing)\b", lower_text))
+    is_resolve = bool(re.search(r"\b(resolve|resolved|fix|fixed|close|closed|done|completed)\b", lower_text))
 
-        # Acknowledge linked alert if exists
-        if ticket.alert:
-            ticket.alert.status = "acknowledged"
-            ticket.alert.acknowledged_at = now
-            history = AlertHistory(
-                alert_id=ticket.alert.id,
-                status="acknowledged",
-                message=f"Acknowledged via WhatsApp by {engineer_name}",
-                created_at=now,
-            )
-            db.add(history)
-            try:
-                ln_client = LibreNMSClient()
-                await ln_client.acknowledge_alert(
-                    ticket.alert.librenms_alert_id,
-                    message=f"ACK via WhatsApp by {engineer_name}",
+    # 4. Action & Idempotency Guards
+    if is_resolve:
+        if ticket.status == "resolved":
+            # Idempotent: Already resolved
+            reply_msg = f"ℹ️ Ticket #{ticket.id} ({ticket.ticket_number}) is already marked *Resolved*."
+            action_taken = "Already Resolved (No-op)"
+        else:
+            ticket.status = "resolved"
+            ticket.resolved_at = now
+            ticket.updated_at = now
+            action_taken = "Marked Resolved"
+            reply_msg = f"🎉 *Ticket #{ticket.id} ({ticket.ticket_number}) Resolved*\nIncident marked resolved by {engineer_name}."
+
+    elif is_ack:
+        if ticket.status in ("in_progress", "resolved"):
+            # Idempotent: Already acknowledged / in progress
+            reply_msg = f"ℹ️ Ticket #{ticket.id} ({ticket.ticket_number}) is already *{ticket.status.capitalize()}*."
+            action_taken = f"Already {ticket.status.capitalize()} (No-op)"
+        else:
+            ticket.status = "in_progress"
+            ticket.updated_at = now
+            action_taken = "Acknowledged and moved to In-Progress"
+
+            # Acknowledge linked alert if exists
+            if ticket.alert:
+                ticket.alert.status = "acknowledged"
+                ticket.alert.acknowledged_at = now
+                history = AlertHistory(
+                    alert_id=ticket.alert.id,
+                    status="acknowledged",
+                    message=f"Acknowledged via WhatsApp by {engineer_name}",
+                    created_at=now,
                 )
-            except Exception:
-                pass
+                db.add(history)
+                if ticket.alert.librenms_alert_id:
+                    try:
+                        ln_client = LibreNMSClient()
+                        await ln_client.acknowledge_alert(
+                            ticket.alert.librenms_alert_id,
+                            message=f"ACK via WhatsApp by {engineer_name}",
+                        )
+                    except Exception as ln_err:
+                        logger.warning(f"LibreNMS ACK failed for alert {ticket.alert.librenms_alert_id}: {ln_err}")
 
-        reply_msg = f"✅ *Ticket {ticket.ticket_number} Acknowledged*\nStatus updated to *In-Progress*. Thanks {engineer_name}!"
+            reply_msg = f"✅ *Ticket #{ticket.id} ({ticket.ticket_number}) Acknowledged*\nStatus updated to *In-Progress*. Thanks {engineer_name}!"
 
-    elif "PROG" in upper_text or "PROGRESS" in upper_text:
+    elif is_prog:
         ticket.status = "in_progress"
         ticket.updated_at = now
         action_taken = "Marked In-Progress"
-        reply_msg = f"🔄 *Ticket {ticket.ticket_number} In-Progress*\nInvestigation is underway by {engineer_name}."
-
-    elif "RESOLVE" in upper_text or "FIXED" in upper_text or "CLOSE" in upper_text:
-        ticket.status = "resolved"
-        ticket.resolved_at = now
-        ticket.updated_at = now
-        action_taken = "Marked Resolved"
-        reply_msg = f"🎉 *Ticket {ticket.ticket_number} Resolved*\nIncident marked resolved by {engineer_name}."
+        reply_msg = f"🔄 *Ticket #{ticket.id} ({ticket.ticket_number}) In-Progress*\nInvestigation is underway by {engineer_name}."
 
     else:
         # General reply -> add as work note
         action_taken = "Added Work Note"
-        reply_msg = f"💬 *Work Note Recorded* on Ticket {ticket.ticket_number}."
+        reply_msg = f"💬 *Work Note Recorded* on Ticket #{ticket.id} ({ticket.ticket_number})."
 
-    # Record comment audit
-    comment = TicketComment(
-        ticket_id=ticket.id,
-        comment=f"WhatsApp Action from {engineer_name} (+{sender_phone}): {text_content} ({action_taken})",
-        is_internal=False,
-        created_at=now,
-    )
-    db.add(comment)
-    await db.flush()
+    # Record comment audit only if an actual state change or work note was submitted
+    if "No-op" not in action_taken:
+        comment = TicketComment(
+            ticket_id=ticket.id,
+            comment=f"WhatsApp Action from {engineer_name} (+{sender_phone}): {raw_text} ({action_taken})",
+            is_internal=False,
+            created_at=now,
+        )
+        db.add(comment)
+        await db.flush()
 
     # Send confirmation back to engineer
     if reply_msg and sender_phone:
@@ -337,6 +401,7 @@ async def process_whatsapp_webhook(
 
     return {
         "status": "success",
+        "ticket_id": ticket.id,
         "ticket_number": ticket.ticket_number,
         "action": action_taken,
         "engineer": engineer_name,
