@@ -87,6 +87,16 @@ class Settings(BaseSettings):
     SMTP_FROM_EMAIL: str = "noc@localhost"
     SMTP_USE_TLS: bool = True
 
+    # ── Meta WhatsApp Cloud API (Graph API v20.0+) ───────────────
+    WHATSAPP_CLOUD_ENABLED: bool = False
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_BUSINESS_ACCOUNT_ID: str = ""
+    WHATSAPP_API_TOKEN: str = ""
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = "noc_meta_verify_token_2026"
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_TEMPLATE_NAME: str = "noc_incident_alert"
+    WHATSAPP_TEMPLATE_LANG: str = "en"
+
     # ── Celery Worker Safety (Contract C4) ───────────────────────
     CELERY_VISIBILITY_TIMEOUT: int = 21600  # 6 hours
     DEVICE_LOCK_TTL_SECONDS: int = 3600     # 1 hour per-device lock

@@ -46,9 +46,64 @@ def test_dispatch_incident_notification_success(memory_db):
     ):
         result = dispatch_incident_notification.apply(args=[ticket.id]).get()
         assert result["status"] == "sent"
-        assert result["recipient"] == "alice@noc.local"
+        assert result["channel"] == "email"
 
         # Verify DB ticket status
         with SessionClass() as check_session:
             reloaded = check_session.get(Ticket, ticket.id)
             assert reloaded.notification_status == "sent"
+
+
+def test_dispatch_incident_notification_whatsapp_success(memory_db):
+    session, SessionClass = memory_db
+
+    engineer = Engineer(name="Alice Lead", email="alice@noc.local", phone="+919876543210", is_active=True)
+    ticket = Ticket(ticket_number="NOC-2026-0501", title="Core Router Down", priority="P1", status="assigned")
+    session.add_all([engineer, ticket])
+    session.flush()
+
+    assignment = TicketAssignment(ticket_id=ticket.id, engineer_id=engineer.id)
+    session.add(assignment)
+    session.commit()
+
+    with (
+        patch("app.tasks.notification_tasks.SessionLocal", SessionClass),
+        patch("app.services.meta_whatsapp.MetaWhatsAppClient.is_configured", True),
+        patch(
+            "app.services.meta_whatsapp.MetaWhatsAppClient.sync_send_incident_template",
+            return_value={"status": "sent", "recipient": "919876543210", "message_id": "wamid.123"},
+        ),
+    ):
+        result = dispatch_incident_notification.apply(args=[ticket.id]).get()
+        assert result["status"] == "sent"
+        assert result["channel"] == "whatsapp_cloud"
+
+
+def test_dispatch_incident_notification_meta_non_retryable_error_falls_back_to_email(memory_db):
+    session, SessionClass = memory_db
+
+    engineer = Engineer(name="Alice Lead", email="alice@noc.local", phone="+919876543210", is_active=True)
+    ticket = Ticket(ticket_number="NOC-2026-0502", title="Spine Flapping", priority="P1", status="assigned")
+    session.add_all([engineer, ticket])
+    session.flush()
+
+    assignment = TicketAssignment(ticket_id=ticket.id, engineer_id=engineer.id)
+    session.add(assignment)
+    session.commit()
+
+    with (
+        patch("app.tasks.notification_tasks.SessionLocal", SessionClass),
+        patch("app.services.meta_whatsapp.MetaWhatsAppClient.is_configured", True),
+        patch(
+            "app.services.meta_whatsapp.MetaWhatsAppClient.sync_send_incident_template",
+            return_value={"status": "error", "code": 131014, "message": "Template does not exist", "retryable": False},
+        ),
+        patch(
+            "app.services.email_service.EmailService.sync_send_ticket_email_alert",
+            return_value={"status": "sent", "recipient": "alice@noc.local"},
+        ) as mock_email,
+    ):
+        result = dispatch_incident_notification.apply(args=[ticket.id]).get()
+        assert result["status"] == "sent"
+        assert result["channel"] == "email_fallback"
+        mock_email.assert_called_once()

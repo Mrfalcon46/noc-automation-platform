@@ -17,6 +17,7 @@ from app.core.logging import get_logger
 from app.models.engineer import Engineer
 from app.models.ticket import Ticket, TicketAssignment, TicketComment
 from app.services.email_service import EmailService
+from app.services.meta_whatsapp import MetaWhatsAppClient
 
 logger = get_logger("tasks.escalation")
 
@@ -124,6 +125,14 @@ def check_unacknowledged_tickets_escalation() -> dict:
             )
             db.add(comment)
             db.commit()
+
+            # Dispatch Meta WhatsApp Cloud alert if enabled
+            meta_client = MetaWhatsAppClient()
+            if meta_client.is_configured and escalation_eng.phone:
+                try:
+                    meta_client.sync_send_incident_template(ticket, escalation_eng)
+                except Exception as wa_err:
+                    logger.warning(f"Could not send escalation WhatsApp to {escalation_eng.phone}: {wa_err}")
 
             # Dispatch Email alert to escalation engineer
             if escalation_eng.email:

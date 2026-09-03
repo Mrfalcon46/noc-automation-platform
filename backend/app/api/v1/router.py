@@ -15,6 +15,7 @@ from app.api.v1.librenms import router as librenms_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.templates import router as templates_router
 from app.api.v1.tickets import router as tickets_router
+from app.api.v1.webhooks_whatsapp import router as webhooks_whatsapp_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -42,6 +43,7 @@ api_v1_router.include_router(config_jobs_router, prefix="/config-jobs", tags=["C
 # ── Encrypted Credential Vault (Admin only — H-5) ────────────────
 api_v1_router.include_router(credentials_router, prefix="/credentials", tags=["Credentials"])
 
-# ── WhatsApp Notifications & Webhooks (Module 6) ─────────────────
+# ── Notifications & Webhooks (Module 6) ──────────────────────────
 api_v1_router.include_router(notifications_router, prefix="/notifications", tags=["Notifications"])
+api_v1_router.include_router(webhooks_whatsapp_router, prefix="/webhooks", tags=["Webhooks"])
 

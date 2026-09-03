@@ -36,12 +36,21 @@ class DispatchTicketNotificationRequest(BaseModel):
     engineer_id: int | None = None
 
 
+class TestWhatsAppRequest(BaseModel):
+    phone: str
+    message: str = "NOC Platform test alert — Meta WhatsApp Cloud API"
+
+
 @router.get("/status")
 async def get_notification_status(
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
     """Check notification channels configuration status (Admin only)."""
     email_service = EmailService()
+    from app.services.meta_whatsapp import MetaWhatsAppClient
+    meta_client = MetaWhatsAppClient()
+    settings = meta_client.settings
+
     return {
         "channels": {
             "email": {
@@ -52,11 +61,54 @@ async def get_notification_status(
                 "tls": email_service.settings.SMTP_USE_TLS,
             },
             "whatsapp": {
-                "status": "decommissioned",
-                "message": "WhatsApp integration undergoing architectural replan.",
+                "configured": meta_client.is_configured,
+                "enabled": settings.WHATSAPP_CLOUD_ENABLED,
+                "phone_number_id": settings.WHATSAPP_PHONE_NUMBER_ID or None,
+                "template_name": settings.WHATSAPP_TEMPLATE_NAME,
+                "template_lang": settings.WHATSAPP_TEMPLATE_LANG,
+                "webhook_path": "/api/v1/webhooks/whatsapp",
+                "verify_token": settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN,
             },
         },
     }
+
+
+@router.post("/test-whatsapp")
+async def send_test_whatsapp(
+    payload: TestWhatsAppRequest,
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Send a test WhatsApp message to verify Meta Graph API connectivity (Admin only)."""
+    from app.services.meta_whatsapp import MetaWhatsAppClient
+    meta_client = MetaWhatsAppClient()
+
+    if not meta_client.is_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Meta WhatsApp Cloud API is not configured. Set WHATSAPP_CLOUD_ENABLED=true, WHATSAPP_PHONE_NUMBER_ID, and WHATSAPP_API_TOKEN.",
+        )
+
+    # First attempt: Send as pre-approved template with dummy ticket #0
+    dummy_ticket = Ticket(
+        id=0,
+        ticket_number="NOC-TEST-0001",
+        title="Test Incident Verification",
+        priority="P1",
+    )
+    dummy_engineer = Engineer(name="Test Recipient", phone=payload.phone)
+    res = meta_client.sync_send_incident_template(dummy_ticket, dummy_engineer)
+
+    # If template fails due to non-existent template in test account, fall back to direct text
+    if res.get("status") != "sent":
+        res_text = meta_client.sync_send_text_message(payload.phone, payload.message)
+        if res_text.get("status") == "sent":
+            return {"status": "success", "mode": "text", "result": res_text}
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Meta WhatsApp delivery failed: {res.get('message') or res_text.get('message')}",
+        )
+
+    return {"status": "success", "mode": "template", "result": res}
 
 
 @router.post("/test")

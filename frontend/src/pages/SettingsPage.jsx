@@ -3,17 +3,17 @@ import { notificationsApi, ticketsApi, engineersApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
   Mail,
+  MessageSquare,
   RefreshCw,
   Send,
   CheckCircle,
   AlertTriangle,
   ShieldAlert,
   FileText,
-  User,
-  Radio,
-  Clock,
-  Layers,
+  Copy,
   Check,
+  Smartphone,
+  ExternalLink,
 } from 'lucide-react';
 import { AlertBadge } from '../components/AlertBadge';
 
@@ -24,11 +24,20 @@ export const SettingsPage = () => {
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Test notification state
+  // Test Email state
   const [testEmail, setTestEmail] = useState('');
   const [testMessage, setTestMessage] = useState('NOC Platform test alert — Automated Incident Channel');
   const [sendingTest, setSendingTest] = useState(false);
   const [testResult, setTestResult] = useState(null);
+
+  // Test WhatsApp state
+  const [testPhone, setTestPhone] = useState('');
+  const [testWaMessage, setTestWaMessage] = useState('NOC Platform test alert — Meta WhatsApp Cloud API');
+  const [sendingWaTest, setSendingWaTest] = useState(false);
+  const [testWaResult, setTestWaResult] = useState(null);
+
+  // Copy helper
+  const [copiedField, setCopiedField] = useState(null);
 
   // Active tickets & incident dispatcher state
   const [activeTickets, setActiveTickets] = useState([]);
@@ -77,6 +86,12 @@ export const SettingsPage = () => {
     }
   }, [isAdmin]);
 
+  const copyToClipboard = (text, fieldName) => {
+    navigator.clipboard.writeText(text);
+    setCopiedField(fieldName);
+    setTimeout(() => setCopiedField(null), 2000);
+  };
+
   const handleSendTest = async () => {
     if (!testEmail || !testEmail.includes('@')) {
       alert('Please enter a valid email address');
@@ -86,11 +101,31 @@ export const SettingsPage = () => {
     setTestResult(null);
     try {
       await notificationsApi.sendTest(testEmail, testMessage);
-      setTestResult({ success: true, message: 'Notification successfully dispatched!' });
+      setTestResult({ success: true, message: 'Notification email successfully dispatched!' });
     } catch (err) {
       setTestResult({ success: false, message: err.response?.data?.detail || err.message });
     } finally {
       setSendingTest(false);
+    }
+  };
+
+  const handleSendWaTest = async () => {
+    if (!testPhone) {
+      alert('Please enter a valid phone number with country code (e.g. 919876543210)');
+      return;
+    }
+    setSendingWaTest(true);
+    setTestWaResult(null);
+    try {
+      const res = await notificationsApi.sendTestWhatsApp(testPhone, testWaMessage);
+      setTestWaResult({
+        success: true,
+        message: `WhatsApp alert dispatched via ${res.data.mode || 'cloud'} mode!`,
+      });
+    } catch (err) {
+      setTestWaResult({ success: false, message: err.response?.data?.detail || err.message });
+    } finally {
+      setSendingWaTest(false);
     }
   };
 
@@ -136,13 +171,17 @@ export const SettingsPage = () => {
   }
 
   const emailConfig = statusData?.channels?.email;
+  const waConfig = statusData?.channels?.whatsapp;
+  const webhookFullUrl = typeof window !== 'undefined'
+    ? `${window.location.origin}/api/v1/webhooks/whatsapp`
+    : 'https://your-domain/api/v1/webhooks/whatsapp';
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">Notification Channels & Incident Alerting</h1>
-          <p className="page-subtitle">Manage automated alert dispatching, SMTP email gateways, and incident escalation policies</p>
+          <p className="page-subtitle">Configure Official Meta WhatsApp Cloud API, SMTP Email Gateway, and SLA Escalations</p>
         </div>
         <button className="btn btn-secondary" onClick={() => { fetchStatus(); fetchTicketsAndEngineers(); }} disabled={loading}>
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
@@ -151,7 +190,117 @@ export const SettingsPage = () => {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
-        {/* ── Primary Email Notification Channel ───────────────────── */}
+        {/* ── Meta WhatsApp Cloud API Card ─────────────────────────── */}
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ padding: '8px', background: 'rgba(37, 211, 102, 0.15)', borderRadius: '8px', color: '#25d366' }}>
+                <MessageSquare size={20} />
+              </div>
+              <div>
+                <h3 style={{ fontSize: '1.1rem' }}>Meta WhatsApp Cloud API</h3>
+                <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Official Graph API v20.0 (Interactive Buttons)</p>
+              </div>
+            </div>
+            <AlertBadge severity={waConfig?.configured ? 'online' : 'warning'} />
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem', fontSize: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+              <span style={{ color: '#9ca3af' }}>Integration Status:</span>
+              <span style={{ fontWeight: '600', color: waConfig?.configured ? '#10b981' : '#f59e0b' }}>
+                {waConfig?.configured ? 'Active (Cloud Graph API)' : 'Awaiting Meta Credentials'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+              <span style={{ color: '#9ca3af' }}>Phone Number ID:</span>
+              <span style={{ fontFamily: 'var(--font-mono)' }}>{waConfig?.phone_number_id || '(not set)'}</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+              <span style={{ color: '#9ca3af' }}>Template Name:</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '600', color: '#38bdf8' }}>
+                {waConfig?.template_name || 'noc_incident_alert'}
+              </span>
+            </div>
+
+            {/* Webhook Callback URL Copy */}
+            <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                <span style={{ color: '#9ca3af' }}>Webhook Callback URL:</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem', height: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  onClick={() => copyToClipboard(webhookFullUrl, 'webhook')}
+                >
+                  {copiedField === 'webhook' ? <Check size={12} color="#10b981" /> : <Copy size={12} />}
+                  <span>{copiedField === 'webhook' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <code style={{ fontSize: '0.75rem', background: 'var(--bg-input)', padding: '4px 8px', borderRadius: '4px', display: 'block', wordBreak: 'break-all' }}>
+                {webhookFullUrl}
+              </code>
+            </div>
+
+            {/* Verify Token Copy */}
+            <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                <span style={{ color: '#9ca3af' }}>Verify Token:</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem', height: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  onClick={() => copyToClipboard(waConfig?.verify_token || 'noc_meta_verify_token_2026', 'token')}
+                >
+                  {copiedField === 'token' ? <Check size={12} color="#10b981" /> : <Copy size={12} />}
+                  <span>{copiedField === 'token' ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <code style={{ fontSize: '0.75rem', background: 'var(--bg-input)', padding: '4px 8px', borderRadius: '4px', display: 'block' }}>
+                {waConfig?.verify_token || 'noc_meta_verify_token_2026'}
+              </code>
+            </div>
+          </div>
+
+          {/* Test WhatsApp Alert Dispatcher */}
+          <div style={{ background: 'var(--bg-input)', padding: '1.25rem', borderRadius: '8px' }}>
+            <h4 style={{ fontSize: '0.9rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Smartphone size={15} /> Send Test WhatsApp Alert
+            </h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <input
+                type="text"
+                className="input-field"
+                placeholder="Phone with country code (e.g. 919876543210)"
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                style={{ fontSize: '0.85rem' }}
+              />
+              <button
+                className="btn btn-primary"
+                onClick={handleSendWaTest}
+                disabled={sendingWaTest}
+                style={{ justifyContent: 'center' }}
+              >
+                <Send size={14} className={sendingWaTest ? 'animate-spin' : ''} />
+                <span>{sendingWaTest ? 'Sending via Meta...' : 'Dispatch WhatsApp Test'}</span>
+              </button>
+              {testWaResult && (
+                <div style={{
+                  padding: '0.6rem 0.75rem',
+                  borderRadius: '6px',
+                  fontSize: '0.8rem',
+                  background: testWaResult.success ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                  color: testWaResult.success ? '#34d399' : '#f87171',
+                }}>
+                  {testWaResult.message}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* ── SMTP Email Channel Card ──────────────────────────────── */}
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -160,17 +309,17 @@ export const SettingsPage = () => {
               </div>
               <div>
                 <h3 style={{ fontSize: '1.1rem' }}>SMTP Email Alerts</h3>
-                <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Primary Incident Notification Channel</p>
+                <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Secondary & Automatic Fallback Channel</p>
               </div>
             </div>
             <AlertBadge severity={emailConfig?.configured ? 'online' : 'warning'} />
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem', fontSize: '0.85rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem', fontSize: '0.85rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
               <span style={{ color: '#9ca3af' }}>SMTP Server:</span>
               <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '600' }}>
-                {emailConfig?.host ? `${emailConfig.host}:${emailConfig.port}` : 'Not configured (Local log fallback)'}
+                {emailConfig?.host ? `${emailConfig.host}:${emailConfig.port}` : 'Local log fallback (No external host)'}
               </span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
@@ -183,11 +332,16 @@ export const SettingsPage = () => {
                 {emailConfig?.tls ? 'Enabled (STARTTLS)' : 'Disabled'}
               </span>
             </div>
+            <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem', fontSize: '0.8rem', color: '#10b981', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <CheckCircle size={14} />
+              <span>Automatic fallback engaged if Meta WhatsApp delivery fails</span>
+            </div>
           </div>
 
+          {/* Test Email Dispatcher */}
           <div style={{ background: 'var(--bg-input)', padding: '1.25rem', borderRadius: '8px' }}>
             <h4 style={{ fontSize: '0.9rem', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Send size={15} /> Send Test Incident Alert
+              <Send size={15} /> Send Test Email Alert
             </h4>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               <input
@@ -198,13 +352,6 @@ export const SettingsPage = () => {
                 onChange={(e) => setTestEmail(e.target.value)}
                 style={{ fontSize: '0.85rem' }}
               />
-              <textarea
-                className="input-field"
-                rows={2}
-                value={testMessage}
-                onChange={(e) => setTestMessage(e.target.value)}
-                style={{ fontSize: '0.82rem', resize: 'vertical' }}
-              />
               <button
                 className="btn btn-primary"
                 onClick={handleSendTest}
@@ -212,7 +359,7 @@ export const SettingsPage = () => {
                 style={{ justifyContent: 'center' }}
               >
                 <Send size={14} className={sendingTest ? 'animate-spin' : ''} />
-                <span>{sendingTest ? 'Dispatching...' : 'Dispatch Test Alert'}</span>
+                <span>{sendingTest ? 'Dispatching...' : 'Dispatch Email Test'}</span>
               </button>
               {testResult && (
                 <div style={{
@@ -228,43 +375,6 @@ export const SettingsPage = () => {
             </div>
           </div>
         </div>
-
-        {/* ── Secondary / Replan Status Card ───────────────────────── */}
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ padding: '8px', background: 'rgba(245, 158, 11, 0.15)', borderRadius: '8px', color: '#f59e0b' }}>
-                <Layers size={20} />
-              </div>
-              <div>
-                <h3 style={{ fontSize: '1.1rem' }}>WhatsApp & ChatOps Channel</h3>
-                <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Architecture Replanning in Progress</p>
-              </div>
-            </div>
-            <span style={{ fontSize: '0.75rem', padding: '0.2rem 0.6rem', borderRadius: '999px', background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b', fontWeight: '600' }}>
-              REPLANNING
-            </span>
-          </div>
-
-          <div style={{ fontSize: '0.85rem', color: '#9ca3af', lineHeight: 1.5, marginBottom: '1.5rem' }}>
-            <p style={{ marginBottom: '0.75rem' }}>
-              The legacy WhatsApp Web Gateway (Evolution API) has been cleanly decommissioned to prevent connection drops, session timeouts, and database contention.
-            </p>
-            <div style={{ background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '8px', padding: '1rem', color: '#fbbf24' }}>
-              <strong style={{ display: 'block', marginBottom: '4px' }}>Phase 2 Candidate Architectures:</strong>
-              <ul style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.8rem', lineHeight: 1.6 }}>
-                <li><strong>Official Meta WhatsApp Cloud API:</strong> High-throughput Graph API, zero local containers, interactive action buttons.</li>
-                <li><strong>Twilio WhatsApp:</strong> Managed SaaS gateway with sandbox prototyping.</li>
-                <li><strong>Pluggable Provider Interface:</strong> Multi-channel dispatch (Email, WhatsApp, Slack, Telegram).</li>
-              </ul>
-            </div>
-          </div>
-
-          <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '1rem', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', color: '#10b981' }}>
-            <CheckCircle size={16} />
-            <span>SLA automated escalation policy remains active via SMTP email.</span>
-          </div>
-        </div>
       </div>
 
       {/* ── Manual Incident Alert Dispatcher ─────────────────────── */}
@@ -275,7 +385,7 @@ export const SettingsPage = () => {
           </div>
           <div>
             <h3 style={{ fontSize: '1.1rem' }}>Manual Incident Notification Dispatcher</h3>
-            <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Select any active ticket and immediately trigger an incident notification email</p>
+            <p style={{ fontSize: '0.75rem', color: '#9ca3af' }}>Immediately trigger incident notifications across active channels for an ongoing incident</p>
           </div>
         </div>
 
@@ -315,7 +425,7 @@ export const SettingsPage = () => {
               <option value="">Assigned On-Call Engineer (Automatic)</option>
               {engineers.map((eng) => (
                 <option key={eng.id} value={eng.id}>
-                  {eng.name} ({eng.email}) {eng.is_on_call ? '⭐ On-Call' : ''}
+                  {eng.name} ({eng.email}) {eng.phone ? `📱 ${eng.phone}` : ''} {eng.is_on_call ? '⭐ On-Call' : ''}
                 </option>
               ))}
             </select>

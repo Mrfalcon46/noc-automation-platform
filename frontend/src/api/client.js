@@ -110,6 +110,7 @@ export const librenmsApi = {
 export const notificationsApi = {
   getStatus: () => api.get('/notifications/status'),
   sendTest: (email, message) => api.post('/notifications/test', { email, message }),
+  sendTestWhatsApp: (phone, message) => api.post('/notifications/test-whatsapp', { phone, message }),
   dispatchTicketAlert: (data) => api.post('/notifications/send-ticket', data),
 };
 

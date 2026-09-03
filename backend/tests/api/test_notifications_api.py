@@ -29,7 +29,8 @@ async def test_get_notification_status(
     assert "channels" in data
     assert "email" in data["channels"]
     assert "whatsapp" in data["channels"]
-    assert data["channels"]["whatsapp"]["status"] == "decommissioned"
+    assert "configured" in data["channels"]["whatsapp"]
+    assert data["channels"]["whatsapp"]["template_name"] == "noc_incident_alert"
 
 
 @pytest.mark.asyncio
