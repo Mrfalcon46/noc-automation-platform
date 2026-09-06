@@ -7,6 +7,7 @@ Includes a FastAPI middleware that logs every request with:
   - request ID for tracing
 """
 
+import json
 import logging
 import sys
 import time
@@ -35,7 +36,6 @@ class JSONFormatter(logging.Formatter):
         if record.exc_info and record.exc_info[0] is not None:
             log_data["exception"] = self.formatException(record.exc_info)
         # Single-line JSON output
-        import json
         return json.dumps(log_data, default=str)
 
 

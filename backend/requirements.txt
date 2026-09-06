@@ -22,7 +22,7 @@ python-jose[cryptography]>=3.3.0
 bcrypt==4.1.3
 cryptography==42.0.8
 
-# HTTP Client (LibreNMS, Evolution API)
+# HTTP Client (LibreNMS, Meta WhatsApp API)
 httpx>=0.27.0
 
 # Network Automation

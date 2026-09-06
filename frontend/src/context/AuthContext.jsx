@@ -36,11 +36,17 @@ export const AuthProvider = ({ children }) => {
     return userRes.data;
   };
 
-  const logout = () => {
-    localStorage.removeItem('noc_access_token');
-    localStorage.removeItem('noc_refresh_token');
-    setUser(null);
-    window.location.href = '/login';
+  const logout = async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      // Ignore network errors on logout — still clear local state
+    } finally {
+      localStorage.removeItem('noc_access_token');
+      localStorage.removeItem('noc_refresh_token');
+      setUser(null);
+      window.location.href = '/login';
+    }
   };
 
   return (

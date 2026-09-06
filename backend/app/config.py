@@ -44,6 +44,10 @@ class Settings(BaseSettings):
 
     # ── CORS (comma-separated list of allowed origins) ───────────
     CORS_ORIGINS: str = (
+        "http://localhost,"
+        "http://127.0.0.1,"
+        "http://localhost:80,"
+        "http://127.0.0.1:80,"
         "http://localhost:3000,"
         "http://127.0.0.1:3000,"
         "http://localhost:5173,"
@@ -51,7 +55,7 @@ class Settings(BaseSettings):
     )
 
     # ── WhatsApp webhook shared secret (C-5) ─────────────────────
-    WEBHOOK_SECRET: str = ""  # REQUIRED in production: shared with Evolution API sender
+    WEBHOOK_SECRET: str = ""  # REQUIRED in production: custom webhook verification secret
 
     # ── Login brute-force protection (C-6) ────────────────────────
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 10

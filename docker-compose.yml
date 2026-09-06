@@ -130,7 +130,6 @@ services:
       redis-broker:
         condition: service_healthy
     networks:
-      - frontend-net
       - backend-internal-net
 
   # ── Celery Config Worker (Dedicated Switch Config Queue - C3) ──
@@ -150,7 +149,6 @@ services:
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
-      - "WHATSAPP_GATEWAY_KEY=${WHATSAPP_GATEWAY_KEY:-wh_sec_dev_gateway_key_32_chars_minimum}"
     depends_on:
       db:
         condition: service_healthy
@@ -161,7 +159,6 @@ services:
       redis-cache:
         condition: service_healthy
     networks:
-      - frontend-net
       - backend-internal-net
 
   # ── Celery Beat Scheduler (Periodic Alert Polling) ────────────
@@ -188,7 +185,6 @@ services:
       redis-broker:
         condition: service_healthy
     networks:
-      - frontend-net
       - backend-internal-net
 
   # ── Frontend Web Console & Nginx Edge Reverse Proxy ───────────

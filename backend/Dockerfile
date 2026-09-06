@@ -24,7 +24,7 @@ COPY . .
 
 # Install the package for CLI entrypoint (contract C7)
 # This makes the `noc` CLI binary available system-wide
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --no-deps .
 
 # Create non-root user for security
 RUN addgroup --system noc && adduser --system --ingroup noc noc

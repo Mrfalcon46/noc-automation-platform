@@ -1,6 +1,6 @@
 # 🚀 NOC Automation & Network Incident Orchestration Platform
 
-An enterprise-grade, automated Network Operations Center (NOC) platform that integrates **LibreNMS** network telemetry, automated incident ticketing, multi-criteria engineer assignment, **WhatsApp Evolution API** incident notification & 2-way ACK webhooks, and safe **Netmiko/Nornir** switch configuration automation with pre-change backup snapshots.
+An enterprise-grade, automated Network Operations Center (NOC) platform that integrates **LibreNMS** network telemetry, automated incident ticketing, multi-criteria engineer assignment, **Meta WhatsApp Cloud API** incident notifications & 2-way ACK webhooks, and safe **Netmiko/Nornir** switch configuration automation with pre-change backup snapshots.
 
 ---
 
@@ -19,8 +19,8 @@ An enterprise-grade, automated Network Operations Center (NOC) platform that int
                          ┌─────────────────────────────┼─────────────────────────────┐
                          │                             │                             │
                ┌─────────▼─────────┐         ┌─────────▼─────────┐         ┌─────────▼─────────┐
-               │ Celery Default    │         │ Celery Config     │         │ Evolution API     │
-               │ (Alerts & Notify) │         │ (Isolated Queue)  │         │ (WhatsApp QR)     │
+               │ Celery Default    │         │ Celery Config     │         │ External Services │
+               │ (Alerts & Notify) │         │ (Isolated Queue)  │         │ (Meta API, Libre) │
                └─────────┬─────────┘         └─────────┬─────────┘         └───────────────────┘
                          │                             │
                          └──────────────┬──────────────┘
@@ -39,10 +39,8 @@ An enterprise-grade, automated Network Operations Center (NOC) platform that int
 * **Per-Device Atomic Redis Mutex (Contract C5)**: Prevents conflicting concurrent configuration pushes to the same switch.
 * **LibreNMS Idempotent Poller & Alert Deduplication (Contract C4)**: Real-time telemetry ingestion with immutable state transition history logs.
 * **Automated Ticketing & Engineer Assignment**: Priority escalation (P1/P2/P3), skill/vendor/site rule matching, on-call fallback, and workload balancing.
-* **WhatsApp Notification Gateway (Option 1 - Self-Hosted Evolution API)**: Structured Markdown incident notification cards with 2-way interactive commands (`ACK <TICKET>`, `PROG <TICKET>`, `RESOLVE <TICKET>`).
+* **Meta WhatsApp Cloud API (Graph API v20.0+)**: Structured template incident notifications with quick-reply buttons and 2-way interactive webhook commands (`ACK <TICKET>`, `RESOLVE <TICKET>`).
+* **Automated Email Fallback (SMTP)**: Instant failover to SMTP email on any non-retryable WhatsApp delivery failure.
 * **Modern Dark-Mode Frontend**: Glassmorphism aesthetic, live terminal log streaming, and 4-step configuration push wizard.
 
-
-
 > 💡 **Test Expansion Note**: As you extend the platform with additional network vendor drivers, alert dispatchers, or custom business logic, automated unit and integration tests should be added to `backend/tests/` to maintain high test coverage and prevent regression.
-

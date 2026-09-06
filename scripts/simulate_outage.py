@@ -5,7 +5,7 @@ Simulates:
   1. LibreNMS alert trigger (BGP Neighbor Flap / High CPU / Interface Down)
   2. Automatic incident ticket creation & priority escalation
   3. Multi-criteria engineer assignment & on-call dispatch
-  4. WhatsApp notification payload generation (Evolution API)
+  4. WhatsApp notification payload generation (Meta WhatsApp Cloud API)
   5. Engineer two-way interactive webhook reply ('ACK NOC-2026-0001')
   6. Automated switch configuration push & running-config snapshot retrieval
 """
@@ -22,7 +22,7 @@ from app.models.alert import Alert, AlertHistory
 from app.models.ticket import Ticket, TicketComment, TicketAssignment
 from app.services.ticket_service import TicketService
 from app.services.engineer_assignment import EngineerAssignmentEngine
-from app.services.whatsapp import EvolutionAPIClient, clean_phone_number
+from app.services.meta_whatsapp import MetaWhatsAppClient, clean_whatsapp_number
 from app.services.netmiko_driver import NetmikoDriver
 
 
@@ -93,18 +93,20 @@ def run_simulation():
         else:
             print("  [!] No engineer matched. Assigned to General Queue.")
 
-        # Step 5: WhatsApp Notification Payload Construction
-        print("\n[Step 5/6] Dispatching WhatsApp Evolution API Notification Card...")
-        msg_payload = EvolutionAPIClient.format_ticket_message(
-            ticket=ticket,
-            alert=new_alert,
-            device=target_switch,
-            engineer_name=assignee.name if assignee else "Unassigned",
-        )
+        # Step 5: Meta WhatsApp Notification Payload Construction
+        print("\n[Step 5/6] Dispatching Meta WhatsApp Cloud API Notification Card...")
+        phone = clean_whatsapp_number(assignee.phone if assignee else "15551234567")
+        device_str = f"{target_switch.hostname} ({target_switch.ip_address})"
         print("  ------------------- [ WhatsApp Message Preview ] -------------------")
-        for line in msg_payload.strip().splitlines():
-            clean_line = line.encode("ascii", errors="replace").decode("ascii")
-            print(f"  | {clean_line}")
+        print(f"  | Recipient : +{phone}")
+        print(f"  | Template  : noc_incident_alert_v1 (en_US)")
+        print(f"  | Body Param 1 (Ticket ID): {ticket.id}")
+        print(f"  | Body Param 2 (Priority) : {ticket.priority}")
+        print(f"  | Body Param 3 (Device)   : {device_str}")
+        print(f"  | Body Param 4 (Incident) : {ticket.title}")
+        print(f"  | Body Param 5 (Engineer) : {assignee.name if assignee else 'Unassigned'}")
+        print(f"  | Quick Action 1: [ACKNOWLEDGE] -> payload: btn_ack_{ticket.id}")
+        print(f"  | Quick Action 2: [RESOLVE]     -> payload: btn_res_{ticket.id}")
         print("  --------------------------------------------------------------------")
 
         # Step 6: Interactive 2-Way ACK Simulation
