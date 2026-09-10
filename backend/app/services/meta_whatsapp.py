@@ -42,11 +42,29 @@ def clean_whatsapp_number(phone: str | None) -> str:
 class MetaWhatsAppClient:
     """Client for Meta's WhatsApp Cloud API (Graph API v20.0+)."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        phone_number_id: str | None = None,
+        api_token: str | None = None,
+        template_name: str | None = None,
+        template_lang: str | None = None,
+    ) -> None:
         import os
         self.settings = get_settings()
-        self.phone_number_id = (os.environ.get("WHATSAPP_PHONE_NUMBER_ID") or self.settings.WHATSAPP_PHONE_NUMBER_ID or "").strip()
-        self.api_token = (os.environ.get("WHATSAPP_API_TOKEN") or self.settings.WHATSAPP_API_TOKEN or "").strip()
+        self.phone_number_id = (
+            phone_number_id
+            or os.environ.get("WHATSAPP_PHONE_NUMBER_ID")
+            or self.settings.WHATSAPP_PHONE_NUMBER_ID
+            or ""
+        ).strip()
+        self.api_token = (
+            api_token
+            or os.environ.get("WHATSAPP_API_TOKEN")
+            or self.settings.WHATSAPP_API_TOKEN
+            or ""
+        ).strip()
+        self.template_name = template_name or self.settings.WHATSAPP_TEMPLATE_NAME or "noc_incident_alert"
+        self.template_lang = template_lang or self.settings.WHATSAPP_TEMPLATE_LANG or "en_US"
         self.base_url = f"https://graph.facebook.com/v20.0/{self.phone_number_id}/messages"
         self.headers = {
             "Authorization": f"Bearer {self.api_token}",
