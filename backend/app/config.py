@@ -8,10 +8,22 @@ Production-hardening (C-2 / M-1):
     using an insecure default.
 """
 
+import os
 from functools import lru_cache
+from pathlib import Path
 
+from dotenv import load_dotenv
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Preload .env from root, backend, and current directory
+_current_dir = Path(__file__).resolve().parent
+_backend_dir = _current_dir.parent
+_project_root = _backend_dir.parent
+
+for _env_path in (_project_root / ".env", _backend_dir / ".env", Path(".env"), Path("../.env")):
+    if _env_path.exists():
+        load_dotenv(_env_path, override=False)
 
 # Values that must never be accepted as real secrets.
 # The old shipped defaults are listed here so deployments that still rely on
@@ -30,7 +42,7 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", "../.env", "backend/.env", "../backend/.env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",

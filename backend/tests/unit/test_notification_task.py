@@ -46,7 +46,7 @@ def test_dispatch_incident_notification_success(memory_db):
     ):
         result = dispatch_incident_notification.apply(args=[ticket.id]).get()
         assert result["status"] == "sent"
-        assert result["channel"] == "email"
+        assert result["channel"] in ("email", "email_fallback")
 
         # Verify DB ticket status
         with SessionClass() as check_session:

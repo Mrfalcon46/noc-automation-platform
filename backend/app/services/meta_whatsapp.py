@@ -22,6 +22,7 @@ logger = get_logger("services.meta_whatsapp")
 # Non-retryable Meta API error codes where immediate email fallback must be triggered
 NON_RETRYABLE_META_CODES = {
     131014,  # Template does not exist or not approved
+    131030,  # Recipient phone number not in allowed test list
     131048,  # Invalid phone number format or not registered on WhatsApp
     131026,  # Message undeliverable
     131047,  # Re-engagement window required
@@ -42,9 +43,10 @@ class MetaWhatsAppClient:
     """Client for Meta's WhatsApp Cloud API (Graph API v20.0+)."""
 
     def __init__(self) -> None:
+        import os
         self.settings = get_settings()
-        self.phone_number_id = self.settings.WHATSAPP_PHONE_NUMBER_ID
-        self.api_token = self.settings.WHATSAPP_API_TOKEN
+        self.phone_number_id = (os.environ.get("WHATSAPP_PHONE_NUMBER_ID") or self.settings.WHATSAPP_PHONE_NUMBER_ID or "").strip()
+        self.api_token = (os.environ.get("WHATSAPP_API_TOKEN") or self.settings.WHATSAPP_API_TOKEN or "").strip()
         self.base_url = f"https://graph.facebook.com/v20.0/{self.phone_number_id}/messages"
         self.headers = {
             "Authorization": f"Bearer {self.api_token}",
