@@ -41,11 +41,25 @@ class TestWhatsAppRequest(BaseModel):
     message: str = "NOC Platform test alert — Meta WhatsApp Cloud API"
 
 
+class UpdateWhatsAppConfigRequest(BaseModel):
+    phone_number_id: str
+    business_account_id: str = ""
+    api_token: str
+    webhook_verify_token: str = "noc_meta_verify_token_2026"
+    app_secret: str = ""
+    template_name: str = "noc_incident_alert"
+    template_lang: str = "en_US"
+    enabled: bool = True
+
+
 @router.get("/status")
 async def get_notification_status(
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
     """Check notification channels configuration status (Admin only)."""
+    from app.config import get_settings
+    get_settings.cache_clear()
+
     email_service = EmailService()
     from app.services.meta_whatsapp import MetaWhatsAppClient
     meta_client = MetaWhatsAppClient()
@@ -73,12 +87,45 @@ async def get_notification_status(
     }
 
 
+@router.put("/whatsapp")
+async def update_whatsapp_config(
+    payload: UpdateWhatsAppConfigRequest,
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Update runtime Meta WhatsApp Cloud API credentials (Admin only)."""
+    import os
+    from app.config import get_settings
+
+    if payload.phone_number_id:
+        os.environ["WHATSAPP_PHONE_NUMBER_ID"] = payload.phone_number_id.strip()
+    if payload.api_token:
+        os.environ["WHATSAPP_API_TOKEN"] = payload.api_token.strip()
+    if payload.business_account_id:
+        os.environ["WHATSAPP_BUSINESS_ACCOUNT_ID"] = payload.business_account_id.strip()
+    if payload.webhook_verify_token:
+        os.environ["WHATSAPP_WEBHOOK_VERIFY_TOKEN"] = payload.webhook_verify_token.strip()
+    if payload.app_secret:
+        os.environ["WHATSAPP_APP_SECRET"] = payload.app_secret.strip()
+    if payload.template_name:
+        os.environ["WHATSAPP_TEMPLATE_NAME"] = payload.template_name.strip()
+    if payload.template_lang:
+        os.environ["WHATSAPP_TEMPLATE_LANG"] = payload.template_lang.strip()
+    os.environ["WHATSAPP_CLOUD_ENABLED"] = "true" if payload.enabled else "false"
+
+    get_settings.cache_clear()
+    logger.info("Updated runtime Meta WhatsApp Cloud API settings.")
+    return {"status": "success", "message": "WhatsApp Cloud API credentials saved successfully"}
+
+
 @router.post("/test-whatsapp")
 async def send_test_whatsapp(
     payload: TestWhatsAppRequest,
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
     """Send a test WhatsApp message to verify Meta Graph API connectivity (Admin only)."""
+    from app.config import get_settings
+    get_settings.cache_clear()
+
     from app.services.meta_whatsapp import MetaWhatsAppClient
     meta_client = MetaWhatsAppClient()
 

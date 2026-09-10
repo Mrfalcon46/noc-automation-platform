@@ -39,6 +39,14 @@ export const SettingsPage = () => {
   // Copy helper
   const [copiedField, setCopiedField] = useState(null);
 
+  // WhatsApp Configuration Form State
+  const [waPhoneId, setWaPhoneId] = useState('');
+  const [waToken, setWaToken] = useState('');
+  const [waWabaId, setWaWabaId] = useState('');
+  const [showWaConfig, setShowWaConfig] = useState(false);
+  const [savingWaConfig, setSavingWaConfig] = useState(false);
+  const [waConfigStatus, setWaConfigStatus] = useState(null);
+
   // Active tickets & incident dispatcher state
   const [activeTickets, setActiveTickets] = useState([]);
   const [engineers, setEngineers] = useState([]);
@@ -53,6 +61,9 @@ export const SettingsPage = () => {
     try {
       const res = await notificationsApi.getStatus();
       setStatusData(res.data);
+      if (res.data?.channels?.whatsapp?.phone_number_id && !waPhoneId) {
+        setWaPhoneId(res.data.channels.whatsapp.phone_number_id);
+      }
     } catch (err) {
       setStatusData({ error: err.message });
     } finally {
@@ -126,6 +137,31 @@ export const SettingsPage = () => {
       setTestWaResult({ success: false, message: err.response?.data?.detail || err.message });
     } finally {
       setSendingWaTest(false);
+    }
+  };
+
+  const handleSaveWaConfig = async (e) => {
+    if (e) e.preventDefault();
+    if (!waPhoneId || !waToken) {
+      alert('Please enter both Phone Number ID and Meta Access Token');
+      return;
+    }
+    setSavingWaConfig(true);
+    setWaConfigStatus(null);
+    try {
+      await notificationsApi.updateWhatsApp({
+        phone_number_id: waPhoneId.trim(),
+        api_token: waToken.trim(),
+        business_account_id: waWabaId ? waWabaId.trim() : '',
+        enabled: true,
+      });
+      setWaConfigStatus({ success: true, message: 'Meta WhatsApp credentials saved & active!' });
+      setShowWaConfig(false);
+      fetchStatus();
+    } catch (err) {
+      setWaConfigStatus({ success: false, message: err.response?.data?.detail || err.message });
+    } finally {
+      setSavingWaConfig(false);
     }
   };
 
@@ -259,6 +295,77 @@ export const SettingsPage = () => {
               <code style={{ fontSize: '0.75rem', background: 'var(--bg-input)', padding: '4px 8px', borderRadius: '4px', display: 'block' }}>
                 {waConfig?.verify_token || 'noc_meta_verify_token_2026'}
               </code>
+            </div>
+
+            {/* Configure Meta Credentials Toggle / Form */}
+            <div style={{ paddingTop: '0.25rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ width: '100%', fontSize: '0.8rem', justifyContent: 'center' }}
+                onClick={() => setShowWaConfig(!showWaConfig)}
+              >
+                {showWaConfig ? 'Hide Meta Credentials Form' : '⚙️ Configure / Update Meta API Credentials'}
+              </button>
+
+              {showWaConfig && (
+                <form onSubmit={handleSaveWaConfig} style={{ marginTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', background: 'var(--bg-card)', padding: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', color: '#9ca3af', display: 'block', marginBottom: '2px' }}>Phone Number ID (Required):</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="e.g. 1336372302895902"
+                      value={waPhoneId}
+                      onChange={(e) => setWaPhoneId(e.target.value)}
+                      style={{ fontSize: '0.8rem' }}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', color: '#9ca3af', display: 'block', marginBottom: '2px' }}>Meta Access Token (Required):</label>
+                    <input
+                      type="password"
+                      className="input-field"
+                      placeholder="EAAP2cb7k... (Temporary or Permanent Token)"
+                      value={waToken}
+                      onChange={(e) => setWaToken(e.target.value)}
+                      style={{ fontSize: '0.8rem' }}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.75rem', color: '#9ca3af', display: 'block', marginBottom: '2px' }}>WhatsApp Business Account ID (Optional):</label>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="e.g. 2113836992836977"
+                      value={waWabaId}
+                      onChange={(e) => setWaWabaId(e.target.value)}
+                      style={{ fontSize: '0.8rem' }}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={savingWaConfig}
+                    style={{ fontSize: '0.8rem', justifyContent: 'center', marginTop: '4px' }}
+                  >
+                    {savingWaConfig ? 'Saving...' : '💾 Save & Activate WhatsApp'}
+                  </button>
+                  {waConfigStatus && (
+                    <div style={{
+                      padding: '0.4rem 0.6rem',
+                      borderRadius: '4px',
+                      fontSize: '0.75rem',
+                      background: waConfigStatus.success ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                      color: waConfigStatus.success ? '#34d399' : '#f87171',
+                    }}>
+                      {waConfigStatus.message}
+                    </div>
+                  )}
+                </form>
+              )}
             </div>
           </div>
 
