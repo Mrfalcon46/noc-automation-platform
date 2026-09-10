@@ -81,6 +81,8 @@ services:
     container_name: noc-backend
     restart: unless-stopped
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    env_file:
+      - .env
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
       - DEBUG=${DEBUG:-false}
@@ -92,6 +94,14 @@ services:
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
+      - WHATSAPP_CLOUD_ENABLED=${WHATSAPP_CLOUD_ENABLED:-false}
+      - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-}
+      - WHATSAPP_BUSINESS_ACCOUNT_ID=${WHATSAPP_BUSINESS_ACCOUNT_ID:-}
+      - WHATSAPP_API_TOKEN=${WHATSAPP_API_TOKEN:-}
+      - WHATSAPP_WEBHOOK_VERIFY_TOKEN=${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-noc_meta_verify_token_2026}
+      - WHATSAPP_APP_SECRET=${WHATSAPP_APP_SECRET:-}
+      - WHATSAPP_TEMPLATE_NAME=${WHATSAPP_TEMPLATE_NAME:-noc_incident_alert}
+      - WHATSAPP_TEMPLATE_LANG=${WHATSAPP_TEMPLATE_LANG:-en}
     depends_on:
       db:
         condition: service_healthy
@@ -113,6 +123,8 @@ services:
     container_name: noc-celery-default
     restart: unless-stopped
     command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "default", "-c", "2", "-l", "info"]
+    env_file:
+      - .env
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
       - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
@@ -122,6 +134,14 @@ services:
       - CACHE_REDIS_URL=redis://redis-cache:6379/0
       - LIBRENMS_URL=${LIBRENMS_URL}
       - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
+      - WHATSAPP_CLOUD_ENABLED=${WHATSAPP_CLOUD_ENABLED:-false}
+      - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-}
+      - WHATSAPP_BUSINESS_ACCOUNT_ID=${WHATSAPP_BUSINESS_ACCOUNT_ID:-}
+      - WHATSAPP_API_TOKEN=${WHATSAPP_API_TOKEN:-}
+      - WHATSAPP_WEBHOOK_VERIFY_TOKEN=${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-noc_meta_verify_token_2026}
+      - WHATSAPP_APP_SECRET=${WHATSAPP_APP_SECRET:-}
+      - WHATSAPP_TEMPLATE_NAME=${WHATSAPP_TEMPLATE_NAME:-noc_incident_alert}
+      - WHATSAPP_TEMPLATE_LANG=${WHATSAPP_TEMPLATE_LANG:-en}
     depends_on:
       db:
         condition: service_healthy
@@ -140,6 +160,8 @@ services:
     container_name: noc-celery-config
     restart: unless-stopped
     command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "config", "-c", "1", "-l", "info"]
+    env_file:
+      - .env
     environment:
       - APP_NAME=${APP_NAME:-NOC Automation Platform}
       - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
