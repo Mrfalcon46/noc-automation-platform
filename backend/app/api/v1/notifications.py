@@ -6,6 +6,7 @@ Notification Channel Endpoints (SMTP Email).
   POST /api/v1/notifications/send-ticket → Manually dispatch incident email alert
 """
 
+import os
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -17,9 +18,11 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import get_db, require_role
 from app.core.logging import get_logger
 from app.models.engineer import Engineer
+from app.models.setting import AppSetting
 from app.models.ticket import Ticket
 from app.models.user import User, UserRole
 from app.services.email_service import EmailService
+from app.services.meta_whatsapp import MetaWhatsAppClient
 
 logger = get_logger("api.notifications")
 router = APIRouter()
@@ -50,11 +53,6 @@ class UpdateWhatsAppConfigRequest(BaseModel):
     template_name: str = "noc_incident_alert"
     template_lang: str = "en_US"
     enabled: bool = True
-
-
-import os
-from app.models.setting import AppSetting
-from app.services.meta_whatsapp import MetaWhatsAppClient
 
 
 async def get_effective_whatsapp_settings(db: AsyncSession) -> dict[str, Any]:

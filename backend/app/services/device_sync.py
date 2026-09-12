@@ -89,7 +89,7 @@ def map_os_to_vendor(os_str: str | None) -> str:
     raw = str(os_str).lower().strip()
     if raw in OS_VENDOR_MAP:
         return OS_VENDOR_MAP[raw]
-    
+
     clean_os = raw.replace("-", "").replace("_", "")
     for k, v in OS_VENDOR_MAP.items():
         if clean_os == k.replace("-", "").replace("_", ""):

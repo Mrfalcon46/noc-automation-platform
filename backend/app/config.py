@@ -8,7 +8,6 @@ Production-hardening (C-2 / M-1):
     using an insecure default.
 """
 
-import os
 from functools import lru_cache
 from pathlib import Path
 
