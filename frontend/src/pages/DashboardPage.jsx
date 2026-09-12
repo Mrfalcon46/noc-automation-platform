@@ -13,8 +13,9 @@ export const DashboardPage = () => {
   const [deviceCount, setDeviceCount] = useState(0);
   const [onCallEngineer, setOnCallEngineer] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState(null);
 
-  const fetchData = async () => {
+  const fetchData = async (showToast = false) => {
     setLoading(true);
     try {
       const [sumRes, alertsRes, ticketsRes, ticketSumRes, devRes, engRes] = await Promise.all([
@@ -43,25 +44,36 @@ export const DashboardPage = () => {
       const engineers = Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []);
       const onCall = engineers.find((e) => e.is_on_call);
       setOnCallEngineer(onCall || engineers[0]);
+
+      if (showToast) {
+        setFeedback({ type: 'success', message: 'Dashboard telemetry data updated' });
+        setTimeout(() => setFeedback(null), 3000);
+      }
     } catch (err) {
       console.error('Failed fetching dashboard data', err);
+      setFeedback({ type: 'error', message: 'Failed fetching dashboard data' });
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 30000); // 30s auto-refresh
+    fetchData(false);
+    const interval = setInterval(() => fetchData(false), 30000); // 30s auto-refresh
     return () => clearInterval(interval);
   }, []);
 
   const handleQuickAck = async (alertId) => {
     try {
       await alertsApi.acknowledge(alertId, 'Quick ACK from NOC Dashboard');
-      fetchData();
+      setFeedback({ type: 'success', message: `Alert #${alertId} acknowledged` });
+      setTimeout(() => setFeedback(null), 3000);
+      fetchData(false);
     } catch (err) {
-      alert('Failed to acknowledge alert: ' + (err.response?.data?.detail || err.message));
+      setFeedback({
+        type: 'error',
+        message: 'Failed to acknowledge alert: ' + (err.response?.data?.detail || err.message),
+      });
     }
   };
 
@@ -72,11 +84,37 @@ export const DashboardPage = () => {
           <h1 className="page-title">NOC Operations Center</h1>
           <p className="page-subtitle">Real-time telemetry, automated ticketing, and switch orchestration</p>
         </div>
-        <button className="btn btn-secondary" onClick={fetchData} disabled={loading}>
+        <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span>Refresh</span>
+          <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
+
+      {/* ── Feedback Banner ────────────────────────────────────────── */}
+      {feedback && (
+        <div
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.75rem 1.25rem',
+            borderRadius: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            background: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+            border: `1px solid ${feedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+            color: feedback.type === 'success' ? '#10b981' : '#ef4444',
+            fontSize: '0.85rem',
+          }}
+        >
+          <span>{feedback.message}</span>
+          <button
+            onClick={() => setFeedback(null)}
+            style={{ background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* ── Key Metrics Grid ────────────────────────────────────────── */}
       <div className="stats-grid">

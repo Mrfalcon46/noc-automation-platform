@@ -38,7 +38,9 @@ export const LibreNMSPage = () => {
   // Admin access check
   const isAdmin = user?.role === 'admin';
 
-  const fetchConfig = async () => {
+  const [refreshToast, setRefreshToast] = useState(false);
+
+  const fetchConfig = async (showToast = false) => {
     setLoading(true);
     try {
       const res = await librenmsApi.getConfig();
@@ -47,6 +49,10 @@ export const LibreNMSPage = () => {
         ...res.data,
         token: '', // Don't prefill token for security, display masked
       }));
+      if (showToast) {
+        setRefreshToast(true);
+        setTimeout(() => setRefreshToast(false), 3000);
+      }
     } catch (err) {
       console.error('Failed fetching LibreNMS config', err);
     } finally {
@@ -56,7 +62,7 @@ export const LibreNMSPage = () => {
 
   useEffect(() => {
     if (isAdmin) {
-      fetchConfig();
+      fetchConfig(false);
     }
   }, [isAdmin]);
 
@@ -158,16 +164,32 @@ export const LibreNMSPage = () => {
           <p className="page-subtitle">Configure real-time SNMP monitoring server handshake, token, and device discovery</p>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button className="btn btn-secondary" onClick={fetchConfig} disabled={loading}>
+          <button className="btn btn-secondary" onClick={() => fetchConfig(true)} disabled={loading}>
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-            <span>Refresh</span>
+            <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
           </button>
           <button className="btn btn-primary" onClick={handleSyncNow} disabled={syncing}>
             <RefreshCw size={16} className={syncing ? 'animate-spin' : ''} />
-            <span>{syncing ? 'Syncing...' : 'Sync Devices Now'}</span>
+            <span>{syncing ? 'Syncing Devices...' : 'Sync Devices Now'}</span>
           </button>
         </div>
       </div>
+
+      {refreshToast && (
+        <div
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.75rem 1.25rem',
+            borderRadius: '8px',
+            background: 'rgba(16, 185, 129, 0.15)',
+            border: '1px solid rgba(16, 185, 129, 0.35)',
+            color: '#10b981',
+            fontSize: '0.85rem',
+          }}
+        >
+          LibreNMS configuration status refreshed
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '1.5rem' }}>
         {/* ── Server Connection Card ──────────────────────────────── */}

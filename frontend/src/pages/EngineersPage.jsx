@@ -71,15 +71,22 @@ export const EngineersPage = () => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  const fetchData = async () => {
+  const [refreshToast, setRefreshToast] = useState(false);
+
+  const fetchData = async (showToast = false) => {
     setLoading(true);
     try {
       const [engRes, usersRes] = await Promise.all([
         engineersApi.list(),
         authApi.listUsers().catch(() => ({ data: [] })),
       ]);
-      setEngineers(Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []));
+      const engList = Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []);
+      setEngineers(engList);
       setUsersList(Array.isArray(usersRes.data) ? usersRes.data : []);
+      if (showToast) {
+        setRefreshToast(true);
+        setTimeout(() => setRefreshToast(false), 3000);
+      }
     } catch (err) {
       console.error('Failed loading roster data', err);
     } finally {
@@ -88,7 +95,7 @@ export const EngineersPage = () => {
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, []);
 
   const handleOpenCreateModal = () => {
@@ -219,9 +226,9 @@ export const EngineersPage = () => {
           <p className="page-subtitle">Manage escalation tiers, WhatsApp alert phones, login credentials, and user passwords</p>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button className="btn btn-secondary" onClick={fetchData} disabled={loading}>
+          <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
             <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-            <span>Refresh</span>
+            <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
           </button>
           {isAdmin && (
             <button className="btn btn-primary" onClick={handleOpenCreateModal}>
@@ -231,6 +238,22 @@ export const EngineersPage = () => {
           )}
         </div>
       </div>
+
+      {refreshToast && (
+        <div
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.75rem 1.25rem',
+            borderRadius: '8px',
+            background: 'rgba(16, 185, 129, 0.15)',
+            border: '1px solid rgba(16, 185, 129, 0.35)',
+            color: '#10b981',
+            fontSize: '0.85rem',
+          }}
+        >
+          Engineer roster & user access list refreshed
+        </div>
+      )}
 
       {/* ── Engineers Grid ─────────────────────────────────────────── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '1.25rem' }}>

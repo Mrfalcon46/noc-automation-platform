@@ -21,27 +21,65 @@ class LibreNMSClient:
     """HTTP Client for communicating with LibreNMS API."""
 
     def __init__(self, base_url: str | None = None, api_token: str | None = None):
+        self._explicit_url = base_url
+        self._explicit_token = api_token
+        self.reload_credentials()
+
+    def reload_credentials(self) -> None:
+        """Load the latest settings from environment and DB AppSetting table."""
         settings = get_settings()
-        url = base_url or settings.LIBRENMS_URL
-        token = api_token or settings.LIBRENMS_TOKEN
+        url = self._explicit_url or settings.LIBRENMS_URL
+        token = self._explicit_token or settings.LIBRENMS_TOKEN
 
         # Check runtime AppSetting overrides from DB if not explicitly passed
-        if not base_url or not api_token:
+        if not self._explicit_url or not self._explicit_token:
             try:
                 from app.core.database import SessionLocal
                 from app.models.setting import AppSetting
                 from sqlalchemy import select
                 with SessionLocal() as s:
-                    if not base_url:
+                    if not self._explicit_url:
                         db_url = s.scalar(select(AppSetting.value).where(AppSetting.key == "LIBRENMS_URL"))
                         if db_url:
                             url = db_url
-                    if not api_token:
+                    if not self._explicit_token:
                         db_token = s.scalar(select(AppSetting.value).where(AppSetting.key == "LIBRENMS_TOKEN"))
                         if db_token:
                             token = db_token
             except Exception:
                 pass
+
+        self.base_url = (url or "").rstrip("/")
+        self.api_token = token or ""
+        self.headers = {
+            "X-Auth-Token": self.api_token,
+            "Accept": "application/json",
+            "User-Agent": "NOC-Automation-Platform/1.0",
+        }
+
+    async def reload_credentials_async(self, db: Any = None) -> None:
+        """Asynchronously load runtime DB settings when within an AsyncSession."""
+        if self._explicit_url and self._explicit_token:
+            return
+
+        settings = get_settings()
+        url = self._explicit_url or settings.LIBRENMS_URL
+        token = self._explicit_token or settings.LIBRENMS_TOKEN
+
+        if db is not None:
+            try:
+                from app.models.setting import AppSetting
+                from sqlalchemy import select
+                if not self._explicit_url:
+                    db_url = await db.scalar(select(AppSetting.value).where(AppSetting.key == "LIBRENMS_URL"))
+                    if db_url:
+                        url = db_url
+                if not self._explicit_token:
+                    db_token = await db.scalar(select(AppSetting.value).where(AppSetting.key == "LIBRENMS_TOKEN"))
+                    if db_token:
+                        token = db_token
+            except Exception as exc:
+                logger.debug(f"Could not load async settings: {exc}")
 
         self.base_url = (url or "").rstrip("/")
         self.api_token = token or ""
@@ -73,7 +111,12 @@ class LibreNMSClient:
                 data = response.json()
                 if isinstance(data, list):
                     return data
-                return data.get("alerts", [])
+                alerts = data.get("alerts", [])
+                if isinstance(alerts, dict):
+                    return list(alerts.values())
+                if isinstance(alerts, list):
+                    return alerts
+                return []
         except httpx.HTTPError as exc:
             logger.error(f"Error fetching alerts from LibreNMS: {exc}")
             raise
@@ -108,7 +151,12 @@ class LibreNMSClient:
                 data = response.json()
                 if isinstance(data, list):
                     return data
-                return data.get("devices", [])
+                devices = data.get("devices", [])
+                if isinstance(devices, dict):
+                    return list(devices.values())
+                if isinstance(devices, list):
+                    return devices
+                return []
         except httpx.HTTPError as exc:
             logger.error(f"Error fetching devices from LibreNMS: {exc}")
             raise
@@ -175,7 +223,12 @@ class LibreNMSClient:
                 data = response.json()
                 if isinstance(data, list):
                     return data
-                return data.get("alerts", [])
+                alerts = data.get("alerts", [])
+                if isinstance(alerts, dict):
+                    return list(alerts.values())
+                if isinstance(alerts, list):
+                    return alerts
+                return []
         except httpx.HTTPError as exc:
             logger.error(f"Error fetching alerts from LibreNMS (sync): {exc}")
             raise
@@ -194,7 +247,12 @@ class LibreNMSClient:
                 data = response.json()
                 if isinstance(data, list):
                     return data
-                return data.get("devices", [])
+                devices = data.get("devices", [])
+                if isinstance(devices, dict):
+                    return list(devices.values())
+                if isinstance(devices, list):
+                    return devices
+                return []
         except httpx.HTTPError as exc:
             logger.error(f"Error fetching devices from LibreNMS (sync): {exc}")
             raise

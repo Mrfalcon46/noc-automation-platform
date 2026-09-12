@@ -1,41 +1,59 @@
 import React, { useEffect, useState } from 'react';
 import { alertsApi } from '../api/client';
 import { AlertBadge } from '../components/AlertBadge';
-import { AlertTriangle, CheckCircle, RefreshCw, Check } from 'lucide-react';
+import { AlertTriangle, CheckCircle, CheckCircle2, AlertCircle, RefreshCw, Check } from 'lucide-react';
 
 export const AlertsPage = () => {
   const [alerts, setAlerts] = useState([]);
   const [severityFilter, setSeverityFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState(null);
   const [ackModal, setAckModal] = useState({ isOpen: false, alertId: null, note: '' });
 
-  const fetchAlerts = async () => {
+  const fetchAlerts = async (showToast = false) => {
     setLoading(true);
     try {
       const params = {};
       if (severityFilter) params.severity = severityFilter;
       if (statusFilter) params.status = statusFilter;
       const res = await alertsApi.list(params);
-      setAlerts(Array.isArray(res.data) ? res.data : (res.data?.items || []));
+      const list = Array.isArray(res.data) ? res.data : (res.data?.items || []);
+      setAlerts(list);
+      if (showToast) {
+        setFeedback({
+          type: 'success',
+          message: `Alerts feed refreshed (${list.length} alert${list.length === 1 ? '' : 's'})`,
+        });
+        setTimeout(() => setFeedback(null), 3500);
+      }
     } catch (err) {
       console.error('Failed to load alerts', err);
+      setFeedback({
+        type: 'error',
+        message: 'Failed to load alerts: ' + (err.response?.data?.detail || err.message),
+      });
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchAlerts();
+    fetchAlerts(false);
   }, [severityFilter, statusFilter]);
 
   const submitAck = async () => {
     try {
       await alertsApi.acknowledge(ackModal.alertId, ackModal.note || 'Acknowledged by operator');
       setAckModal({ isOpen: false, alertId: null, note: '' });
-      fetchAlerts();
+      setFeedback({ type: 'success', message: 'Alert acknowledged successfully' });
+      setTimeout(() => setFeedback(null), 3500);
+      fetchAlerts(false);
     } catch (err) {
-      alert('Failed acknowledging alert: ' + (err.response?.data?.detail || err.message));
+      setFeedback({
+        type: 'error',
+        message: 'Failed acknowledging alert: ' + (err.response?.data?.detail || err.message),
+      });
     }
   };
 
@@ -46,11 +64,49 @@ export const AlertsPage = () => {
           <h1 className="page-title">Network Alerts Feed</h1>
           <p className="page-subtitle">Real-time alerts collected via LibreNMS integration poller</p>
         </div>
-        <button className="btn btn-secondary" onClick={fetchAlerts} disabled={loading}>
+        <button className="btn btn-secondary" onClick={() => fetchAlerts(true)} disabled={loading}>
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span>Refresh</span>
+          <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
+
+      {/* ── Status / Feedback Banner ─────────────────────────────────── */}
+      {feedback && (
+        <div
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.85rem 1.25rem',
+            borderRadius: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            background:
+              feedback.type === 'success'
+                ? 'rgba(16, 185, 129, 0.15)'
+                : 'rgba(239, 68, 68, 0.15)',
+            border: `1px solid ${
+              feedback.type === 'success'
+                ? 'rgba(16, 185, 129, 0.35)'
+                : 'rgba(239, 68, 68, 0.35)'
+            }`,
+            color: feedback.type === 'success' ? '#10b981' : '#ef4444',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
+            <span style={{ fontSize: '0.875rem', fontWeight: '500', color: '#f3f4f6' }}>
+              {feedback.message}
+            </span>
+          </div>
+          <button
+            onClick={() => setFeedback(null)}
+            style={{ background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: '1rem' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* ── Filters ─────────────────────────────────────────────────── */}
       <div className="card" style={{ marginBottom: '1.5rem', display: 'flex', gap: '1rem', alignItems: 'center' }}>

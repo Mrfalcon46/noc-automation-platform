@@ -49,3 +49,12 @@ yarn-error.log*
 *.swo
 .DS_Store
 Thumbs.db
+
+# AI Agents & Skills
+.agents/
+.codex/
+.github/agents/
+.github/hooks/
+.github/skills/
+skills-lock.json
+

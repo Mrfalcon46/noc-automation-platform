@@ -56,13 +56,19 @@ export const SettingsPage = () => {
   const [dispatching, setDispatching] = useState(false);
   const [dispatchResult, setDispatchResult] = useState(null);
 
-  const fetchStatus = async () => {
+  const [refreshToast, setRefreshToast] = useState(false);
+
+  const fetchStatus = async (showToast = false) => {
     setLoading(true);
     try {
       const res = await notificationsApi.getStatus();
       setStatusData(res.data);
       if (res.data?.channels?.whatsapp?.phone_number_id && !waPhoneId) {
         setWaPhoneId(res.data.channels.whatsapp.phone_number_id);
+      }
+      if (showToast) {
+        setRefreshToast(true);
+        setTimeout(() => setRefreshToast(false), 3000);
       }
     } catch (err) {
       setStatusData({ error: err.message });
@@ -219,11 +225,27 @@ export const SettingsPage = () => {
           <h1 className="page-title">Notification Channels & Incident Alerting</h1>
           <p className="page-subtitle">Configure Official Meta WhatsApp Cloud API, SMTP Email Gateway, and SLA Escalations</p>
         </div>
-        <button className="btn btn-secondary" onClick={() => { fetchStatus(); fetchTicketsAndEngineers(); }} disabled={loading}>
+        <button className="btn btn-secondary" onClick={() => { fetchStatus(true); fetchTicketsAndEngineers(); }} disabled={loading}>
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span>Refresh</span>
+          <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
+
+      {refreshToast && (
+        <div
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.75rem 1.25rem',
+            borderRadius: '8px',
+            background: 'rgba(16, 185, 129, 0.15)',
+            border: '1px solid rgba(16, 185, 129, 0.35)',
+            color: '#10b981',
+            fontSize: '0.85rem',
+          }}
+        >
+          Notification channel statuses refreshed
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
         {/* ── Meta WhatsApp Cloud API Card ─────────────────────────── */}

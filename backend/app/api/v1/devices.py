@@ -27,6 +27,7 @@ from app.schemas.device import (
     DeviceResponse,
     DeviceUpdate,
 )
+from app.services.device_sync import DeviceSyncService
 from app.tasks.device_tasks import sync_devices_task
 
 router = APIRouter()
@@ -213,11 +214,25 @@ async def delete_device(
 
 @router.post("/sync")
 async def trigger_device_sync(
+    db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
 ):
-    """Trigger an asynchronous device inventory sync task from LibreNMS."""
-    task = sync_devices_task.delay()
-    return {
-        "message": "Device sync task enqueued",
-        "task_id": task.id,
-    }
+    """Trigger device inventory sync from LibreNMS immediately."""
+    try:
+        service = DeviceSyncService()
+        result = await service.sync_devices_async(db)
+        return {
+            "status": "success",
+            "message": f"Device sync complete: {result.get('created', 0)} added, {result.get('updated', 0)} updated ({result.get('total_librenms', 0)} switches detected in LibreNMS)",
+            "result": result,
+        }
+    except Exception as exc:
+        # Fallback to Celery background task if direct HTTP call fails or as backup
+        try:
+            sync_devices_task.delay()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Device sync from LibreNMS failed: {exc}",
+        )

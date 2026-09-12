@@ -10,8 +10,9 @@ export const TicketsPage = () => {
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [newComment, setNewComment] = useState('');
   const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState(null);
 
-  const fetchData = async () => {
+  const fetchData = async (showToast = false) => {
     setLoading(true);
     try {
       const params = {};
@@ -20,39 +21,53 @@ export const TicketsPage = () => {
         ticketsApi.list(params),
         engineersApi.list(),
       ]);
-      setTickets(Array.isArray(tRes.data) ? tRes.data : (tRes.data?.items || []));
+      const list = Array.isArray(tRes.data) ? tRes.data : (tRes.data?.items || []);
+      setTickets(list);
       setEngineers(Array.isArray(eRes.data) ? eRes.data : (eRes.data?.items || []));
 
       if (selectedTicket) {
         const refreshed = await ticketsApi.get(selectedTicket.id);
         setSelectedTicket(refreshed.data);
       }
+
+      if (showToast) {
+        setFeedback({ type: 'success', message: `Tickets refreshed (${list.length} ticket${list.length === 1 ? '' : 's'})` });
+        setTimeout(() => setFeedback(null), 3000);
+      }
     } catch (err) {
       console.error('Failed fetching tickets', err);
+      setFeedback({ type: 'error', message: 'Failed fetching tickets: ' + (err.response?.data?.detail || err.message) });
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [statusFilter]);
 
   const handleStatusChange = async (ticketId, newStatus) => {
     try {
       await ticketsApi.update(ticketId, { status: newStatus });
-      fetchData();
+      setFeedback({ type: 'success', message: `Ticket status updated to ${newStatus}` });
+      setTimeout(() => setFeedback(null), 3000);
+      fetchData(false);
     } catch (err) {
-      alert('Failed updating ticket status');
+      setFeedback({ type: 'error', message: 'Failed updating ticket status' });
     }
   };
 
   const handleAssignEngineer = async (ticketId, engineerId) => {
     try {
       await ticketsApi.assign(ticketId, engineerId || null);
-      fetchData();
+      setFeedback({ type: 'success', message: 'Engineer assigned to ticket' });
+      setTimeout(() => setFeedback(null), 3000);
+      fetchData(false);
     } catch (err) {
-      alert('Failed updating engineer assignment: ' + (err.response?.data?.detail || err.message));
+      setFeedback({
+        type: 'error',
+        message: 'Failed updating engineer assignment: ' + (err.response?.data?.detail || err.message),
+      });
     }
   };
 
@@ -63,8 +78,10 @@ export const TicketsPage = () => {
       setNewComment('');
       const refreshed = await ticketsApi.get(selectedTicket.id);
       setSelectedTicket(refreshed.data);
+      setFeedback({ type: 'success', message: 'Comment added' });
+      setTimeout(() => setFeedback(null), 3000);
     } catch (err) {
-      alert('Failed to add note');
+      setFeedback({ type: 'error', message: 'Failed to add comment' });
     }
   };
 
@@ -75,11 +92,37 @@ export const TicketsPage = () => {
           <h1 className="page-title">Incident Tickets</h1>
           <p className="page-subtitle">Automated incident tracking and engineer dispatch pipeline</p>
         </div>
-        <button className="btn btn-secondary" onClick={fetchData} disabled={loading}>
+        <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
           <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span>Refresh</span>
+          <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
+
+      {/* ── Feedback Banner ────────────────────────────────────────── */}
+      {feedback && (
+        <div
+          style={{
+            marginBottom: '1.25rem',
+            padding: '0.75rem 1.25rem',
+            borderRadius: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            background: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+            border: `1px solid ${feedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
+            color: feedback.type === 'success' ? '#10b981' : '#ef4444',
+            fontSize: '0.85rem',
+          }}
+        >
+          <span>{feedback.message}</span>
+          <button
+            onClick={() => setFeedback(null)}
+            style={{ background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* ── Status Filter Bar ───────────────────────────────────────── */}
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
