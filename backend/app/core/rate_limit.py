@@ -6,6 +6,8 @@ outage never fully locks out legitimate operators. Login throttling is applied
 per (client-IP + email) key.
 """
 
+from fastapi import HTTPException, Request, status
+
 from app.core.cache import redis_cache
 
 
@@ -33,9 +35,6 @@ async def is_rate_limited(
     except Exception:
         # Redis down → fail open (availability over strict throttling)
         return False
-
-
-from fastapi import HTTPException, Request, status
 
 
 class RateLimiter:
