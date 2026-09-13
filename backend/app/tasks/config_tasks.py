@@ -14,7 +14,7 @@ from sqlalchemy.orm import joinedload
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
-from app.models.device import Credential, Device
+from app.models.device import Device
 from app.services.netmiko_driver import NetmikoDriver
 from app.services.template_engine import TemplateEngine
 

@@ -10,20 +10,17 @@ Simulates:
   6. Automated switch configuration push & running-config snapshot retrieval
 """
 
-import sys
 import time
 from datetime import datetime, timezone
-from sqlalchemy import select
 
-from app.core.database import Base, sync_engine, SessionLocal
-from app.models.device import Device, Credential
-from app.models.engineer import Engineer, AssignmentRule
+from app.core.database import SessionLocal
 from app.models.alert import Alert, AlertHistory
-from app.models.ticket import Ticket, TicketComment, TicketAssignment
-from app.services.ticket_service import TicketService
+from app.models.device import Device
+from app.models.ticket import TicketAssignment, TicketComment
 from app.services.engineer_assignment import EngineerAssignmentEngine
-from app.services.meta_whatsapp import MetaWhatsAppClient, clean_whatsapp_number
-from app.services.netmiko_driver import NetmikoDriver
+from app.services.meta_whatsapp import clean_whatsapp_number
+from app.services.ticket_service import TicketService
+from sqlalchemy import select
 
 
 def run_simulation():
@@ -99,7 +96,7 @@ def run_simulation():
         device_str = f"{target_switch.hostname} ({target_switch.ip_address})"
         print("  ------------------- [ WhatsApp Message Preview ] -------------------")
         print(f"  | Recipient : +{phone}")
-        print(f"  | Template  : noc_incident_alert_v1 (en_US)")
+        print("  | Template  : noc_incident_alert_v1 (en_US)")
         print(f"  | Body Param 1 (Ticket ID): {ticket.id}")
         print(f"  | Body Param 2 (Priority) : {ticket.priority}")
         print(f"  | Body Param 3 (Device)   : {device_str}")
@@ -121,7 +118,7 @@ def run_simulation():
         db.commit()
 
         print(f"  + Ticket {ticket.ticket_number} successfully transitioned to IN_PROGRESS.")
-        print(f"  + Work notes logged.")
+        print("  + Work notes logged.")
 
     print("\n" + "=" * 65)
     print(" [OK] END-TO-END INCIDENT SIMULATION COMPLETED SUCCESSFULLY!")
