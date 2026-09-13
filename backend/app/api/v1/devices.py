@@ -80,6 +80,7 @@ async def create_device_group(
     group = DeviceGroup(name=payload.name, description=payload.description)
     db.add(group)
     await db.flush()
+    await db.commit()
     await db.refresh(group)
     return {
         "id": group.id,
@@ -148,6 +149,7 @@ async def create_device(
     )
     db.add(device)
     await db.flush()
+    await db.commit()
     await db.refresh(device)
     return device
 
@@ -189,6 +191,7 @@ async def update_device(
         setattr(device, field, value)
 
     await db.flush()
+    await db.commit()
     await db.refresh(device)
     return device
 
@@ -210,6 +213,7 @@ async def delete_device(
 
     await db.delete(device)
     await db.flush()
+    await db.commit()
 
 
 @router.post("/sync")

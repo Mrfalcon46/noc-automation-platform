@@ -146,6 +146,7 @@ async def acknowledge_alert(
     )
     db.add(history_entry)
     await db.flush()
+    await db.commit()
 
     # Forward ACK to LibreNMS (M-9: guard for missing librenms_alert_id)
     if alert.librenms_alert_id:

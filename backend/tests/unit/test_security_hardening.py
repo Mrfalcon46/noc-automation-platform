@@ -49,9 +49,29 @@ def test_settings_reject_insecure_default_secrets():
             Settings(_env_file=None, **env)
 
 
-# ── C-3: Registration cannot choose a role ───────────────────────
+# ── C-3: Registration cannot choose a role & disabled by default ───
 @pytest.mark.asyncio
-async def test_register_always_creates_viewer(async_client: AsyncClient, test_async_session: AsyncSession):
+async def test_register_disabled_by_default(async_client: AsyncClient):
+    response = await async_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "unregistered@example.com",
+            "password": "StrongPass123",
+            "full_name": "Unregistered",
+        },
+    )
+    assert response.status_code == 403
+    assert "Self-registration is disabled" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_register_always_creates_viewer(
+    async_client: AsyncClient, test_async_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+):
+    from app.config import get_settings
+    settings = get_settings()
+    monkeypatch.setattr(settings, "REGISTRATION_ENABLED", True)
+
     response = await async_client.post(
         "/api/v1/auth/register",
         json={
@@ -70,7 +90,13 @@ async def test_register_always_creates_viewer(async_client: AsyncClient, test_as
 
 
 @pytest.mark.asyncio
-async def test_register_rejects_weak_password(async_client: AsyncClient):
+async def test_register_rejects_weak_password(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    from app.config import get_settings
+    settings = get_settings()
+    monkeypatch.setattr(settings, "REGISTRATION_ENABLED", True)
+
     response = await async_client.post(
         "/api/v1/auth/register",
         json={"email": "weak@example.com", "password": "aaaaaaaa", "full_name": "Weak"},

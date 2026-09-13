@@ -188,6 +188,7 @@ async def create_ticket(
         )
     )
     await db.flush()
+    await db.commit()
 
     reloaded = await db.execute(
         select(Ticket)
@@ -266,6 +267,7 @@ async def update_ticket(
         db.add(comment)
 
     await db.flush()
+    await db.commit()
     reloaded = await db.execute(
         select(Ticket)
         .options(selectinload(Ticket.comments), selectinload(Ticket.assignments))
@@ -297,6 +299,7 @@ async def add_ticket_comment(
     db.add(comment)
     ticket.updated_at = now
     await db.flush()
+    await db.commit()
     await db.refresh(comment)
     return comment
 
@@ -328,6 +331,7 @@ async def assign_ticket_engineer(
         )
         db.add(comment)
         await db.flush()
+        await db.commit()
         reloaded = await db.execute(
             select(Ticket)
             .options(selectinload(Ticket.comments), selectinload(Ticket.assignments))
@@ -361,6 +365,7 @@ async def assign_ticket_engineer(
     )
     db.add(comment)
     await db.flush()
+    await db.commit()
 
     # Dispatch notification to assigned engineer
     try:

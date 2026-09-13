@@ -9,7 +9,7 @@ to respond within the SLA window.
 from datetime import datetime, timedelta, timezone
 
 from celery import shared_task
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import SessionLocal
@@ -39,7 +39,7 @@ def check_unacknowledged_tickets_escalation() -> dict:
     escalated_count = 0
 
     with SessionLocal() as db:
-        # Fetch open or assigned tickets that have not yet been moved to in_progress or resolved
+        # Fetch only P1/P2 tickets breaching their respective SLA windows directly at the DB level (H2)
         query = (
             select(Ticket)
             .options(
@@ -48,7 +48,13 @@ def check_unacknowledged_tickets_escalation() -> dict:
                 selectinload(Ticket.device),
                 selectinload(Ticket.alert),
             )
-            .where(Ticket.status.in_(["open", "assigned"]))
+            .where(
+                Ticket.status.in_(["open", "assigned"]),
+                or_(
+                    and_(Ticket.priority == "P1", Ticket.created_at <= p1_cutoff),
+                    and_(Ticket.priority == "P2", Ticket.created_at <= p2_cutoff),
+                ),
+            )
         )
         tickets = db.execute(query).scalars().all()
 

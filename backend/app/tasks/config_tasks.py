@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from celery import shared_task
 from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
@@ -54,19 +55,23 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     select(ConfigTemplate).where(ConfigTemplate.id == job.template_id)
                 ).scalar_one_or_none()
 
+            # Batch fetch all devices and credentials in a single query (H1: Eliminate N+1)
+            devices_query = (
+                select(Device)
+                .where(Device.id.in_(device_ids))
+                .options(joinedload(Device.credential))
+            )
+            device_map = {d.id: d for d in db.execute(devices_query).scalars().unique().all()}
+
             for dev_id in device_ids:
-                device = db.execute(select(Device).where(Device.id == dev_id)).scalar_one_or_none()
+                device = device_map.get(dev_id)
                 if not device:
                     logger.warning(f"Device ID {dev_id} not found, skipping")
                     job.failed_count += 1
                     db.commit()
                     continue
 
-                credential = None
-                if device.credential_id:
-                    credential = db.execute(
-                        select(Credential).where(Credential.id == device.credential_id)
-                    ).scalar_one_or_none()
+                credential = device.credential
 
                 # Render template or prepare raw commands
                 rendered_config = ""

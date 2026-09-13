@@ -71,6 +71,11 @@ def main() -> None:
         changed = True
         print("[generate-secrets] Generated new strong WEBHOOK_SECRET.")
 
+    if _is_weak(_current_value(content, "REDIS_PASSWORD")):
+        content = _replace(content, "REDIS_PASSWORD", _secrets.token_urlsafe(24))
+        changed = True
+        print("[generate-secrets] Generated new strong REDIS_PASSWORD.")
+
     if changed:
         with open(ENV_PATH, "w", encoding="utf-8") as handle:
             handle.write(content)

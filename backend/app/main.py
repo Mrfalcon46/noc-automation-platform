@@ -10,14 +10,16 @@ Sets up:
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api.v1.router import api_v1_router
 from app.config import get_settings
-from app.core.logging import RequestLoggingMiddleware, setup_logging
+from app.core.logging import RequestLoggingMiddleware, get_logger, request_id_ctx, setup_logging
 
 settings = get_settings()
+error_logger = get_logger("app.errors")
 
 
 @asynccontextmanager
@@ -77,9 +79,26 @@ app.add_middleware(RequestLoggingMiddleware)
 
 @app.get("/docs", include_in_schema=False)
 async def redirect_docs():
-    from fastapi.responses import RedirectResponse
     return RedirectResponse(url="/api/docs")
+
+
+# ── Global Exception Handler (H4) ──────────────────────────────
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Catch-all unhandled exception handler to avoid leaking internal tracebacks."""
+    req_id = request_id_ctx.get("-")
+    error_logger.exception(f"Unhandled exception on {request.method} {request.url.path}: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": "Internal server error." if not settings.DEBUG else str(exc),
+            "request_id": req_id,
+        },
+    )
 
 
 # ── Mount Routers ────────────────────────────────────────────────
 app.include_router(api_v1_router)
+

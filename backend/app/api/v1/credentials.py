@@ -58,6 +58,7 @@ async def create_credential(
     )
     db.add(credential)
     await db.flush()
+    await db.commit()
     await db.refresh(credential)
     return credential
 
@@ -98,6 +99,7 @@ async def update_credential(
         credential.encrypted_enable_secret = encrypt_value(updates["enable_secret"]) if updates["enable_secret"] else None
 
     await db.flush()
+    await db.commit()
     await db.refresh(credential)
     return credential
 
@@ -114,3 +116,4 @@ async def delete_credential(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
     await db.delete(credential)
     await db.flush()
+    await db.commit()

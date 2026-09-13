@@ -81,6 +81,7 @@ async def create_template(
     )
     db.add(template)
     await db.flush()
+    await db.commit()
     await db.refresh(template)
     return template
 
@@ -114,6 +115,7 @@ async def update_template(
         setattr(template, field, value)
 
     await db.flush()
+    await db.commit()
     await db.refresh(template)
     return template
 
@@ -131,6 +133,7 @@ async def delete_template(
 
     await db.delete(template)
     await db.flush()
+    await db.commit()
 
 
 @router.post("/preview", response_model=ConfigTemplatePreviewResponse)
@@ -192,4 +195,5 @@ async def seed_default_templates(
             seeded += 1
 
     await db.flush()
+    await db.commit()
     return {"message": f"Successfully seeded {seeded} default templates", "seeded_count": seeded}

@@ -73,6 +73,7 @@ async def create_site(
     site = Site(name=payload.name, code=payload.code, address=payload.address)
     db.add(site)
     await db.flush()
+    await db.commit()
     await db.refresh(site)
     return site
 
@@ -100,6 +101,7 @@ async def create_assignment_rule(
     rule = AssignmentRule(**payload.model_dump())
     db.add(rule)
     await db.flush()
+    await db.commit()
     await db.refresh(rule)
     return rule
 
@@ -120,6 +122,7 @@ async def update_assignment_rule(
         setattr(rule, field, value)
 
     await db.flush()
+    await db.commit()
     await db.refresh(rule)
     return rule
 
@@ -137,6 +140,7 @@ async def delete_assignment_rule(
 
     await db.delete(rule)
     await db.flush()
+    await db.commit()
 
 
 # ── Engineers CRUD & CSV Import ──────────────────────────────────
@@ -213,6 +217,7 @@ async def create_engineer(
     engineer = Engineer(**engineer_data)
     db.add(engineer)
     await db.flush()
+    await db.commit()
     await db.refresh(engineer)
 
     # Prepare response with role and generated password
@@ -251,6 +256,7 @@ async def update_engineer(
         setattr(engineer, field, value)
 
     await db.flush()
+    await db.commit()
     await db.refresh(engineer)
     return engineer
 
@@ -356,6 +362,7 @@ async def import_engineers_csv(
         created_count += 1
 
     await db.flush()
+    await db.commit()
     return {
         "message": f"CSV import complete: {created_count} engineers created",
         "imported_count": created_count,

@@ -1,3 +1,26 @@
+# ── Shared environment variables (YAML anchor to eliminate duplication) ──
+x-backend-env: &backend-env
+  APP_NAME: ${APP_NAME:-NOC Automation Platform}
+  DEBUG: ${DEBUG:-false}
+  SECRET_KEY: "${SECRET_KEY:?Error: SECRET_KEY is required}"
+  ENCRYPTION_KEY: "${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
+  DATABASE_ASYNC_URL: "postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
+  DATABASE_SYNC_URL: "postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
+  CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD:-noc_redis_secure_2026}@redis-broker:6379/0"
+  CACHE_REDIS_URL: "redis://:${REDIS_PASSWORD:-noc_redis_secure_2026}@redis-cache:6379/0"
+  LIBRENMS_URL: ${LIBRENMS_URL}
+  LIBRENMS_TOKEN: ${LIBRENMS_TOKEN}
+
+x-whatsapp-env: &whatsapp-env
+  WHATSAPP_CLOUD_ENABLED: ${WHATSAPP_CLOUD_ENABLED:-false}
+  WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+  WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID:-}
+  WHATSAPP_API_TOKEN: ${WHATSAPP_API_TOKEN:-}
+  WHATSAPP_WEBHOOK_VERIFY_TOKEN: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-noc_meta_verify_token_2026}
+  WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+  WHATSAPP_TEMPLATE_NAME: ${WHATSAPP_TEMPLATE_NAME:-noc_incident_alert}
+  WHATSAPP_TEMPLATE_LANG: ${WHATSAPP_TEMPLATE_LANG:-en}
+
 services:
   # ── PostgreSQL Database (Contract C1) ─────────────────────────
   db:
@@ -8,6 +31,7 @@ services:
       POSTGRES_DB: ${DB_NAME:-noc_platform}
       POSTGRES_USER: ${DB_USER:-noc_admin}
       POSTGRES_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD is required}"
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=128MB"]
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -15,6 +39,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
     networks:
       - backend-internal-net
 
@@ -23,14 +52,19 @@ services:
     image: redis:7-alpine
     container_name: noc-redis-broker
     restart: unless-stopped
-    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-noc_redis_secure_2026}"]
     volumes:
       - redis_broker_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-noc_redis_secure_2026}", "--no-auth-warning", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+          cpus: '0.5'
     networks:
       - backend-internal-net
 
@@ -39,14 +73,19 @@ services:
     image: redis:7-alpine
     container_name: noc-redis-cache
     restart: unless-stopped
-    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:-noc_redis_secure_2026}"]
     volumes:
       - redis_cache_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-noc_redis_secure_2026}", "--no-auth-warning", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+          cpus: '0.5'
     networks:
       - backend-internal-net
 
@@ -61,15 +100,15 @@ services:
     restart: "no"
     command: ["alembic", "upgrade", "head"]
     environment:
-      - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - DEBUG=${DEBUG:-false}
-      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
-      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
-      - "DATABASE_ASYNC_URL=postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
+      <<: *backend-env
     depends_on:
       db:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
     networks:
       - backend-internal-net
 
@@ -81,27 +120,8 @@ services:
     container_name: noc-backend
     restart: unless-stopped
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
-    env_file:
-      - .env
     environment:
-      - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - DEBUG=${DEBUG:-false}
-      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
-      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
-      - "DATABASE_ASYNC_URL=postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-      - CELERY_BROKER_URL=redis://redis-broker:6379/0
-      - CACHE_REDIS_URL=redis://redis-cache:6379/0
-      - LIBRENMS_URL=${LIBRENMS_URL}
-      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
-      - WHATSAPP_CLOUD_ENABLED=${WHATSAPP_CLOUD_ENABLED:-false}
-      - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-}
-      - WHATSAPP_BUSINESS_ACCOUNT_ID=${WHATSAPP_BUSINESS_ACCOUNT_ID:-}
-      - WHATSAPP_API_TOKEN=${WHATSAPP_API_TOKEN:-}
-      - WHATSAPP_WEBHOOK_VERIFY_TOKEN=${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-noc_meta_verify_token_2026}
-      - WHATSAPP_APP_SECRET=${WHATSAPP_APP_SECRET:-}
-      - WHATSAPP_TEMPLATE_NAME=${WHATSAPP_TEMPLATE_NAME:-noc_incident_alert}
-      - WHATSAPP_TEMPLATE_LANG=${WHATSAPP_TEMPLATE_LANG:-en}
+      <<: [*backend-env, *whatsapp-env]
     depends_on:
       db:
         condition: service_healthy
@@ -111,6 +131,11 @@ services:
         condition: service_healthy
       redis-cache:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
     networks:
       - frontend-net
       - backend-internal-net
@@ -122,26 +147,9 @@ services:
       dockerfile: Dockerfile
     container_name: noc-celery-default
     restart: unless-stopped
-    command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "default", "-c", "2", "-l", "info"]
-    env_file:
-      - .env
+    command: ["celery", "-A", "app.celery_app.celery_app", "worker", "-Q", "default", "-c", "2", "-l", "info"]
     environment:
-      - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
-      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
-      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-      - CELERY_BROKER_URL=redis://redis-broker:6379/0
-      - CACHE_REDIS_URL=redis://redis-cache:6379/0
-      - LIBRENMS_URL=${LIBRENMS_URL}
-      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
-      - WHATSAPP_CLOUD_ENABLED=${WHATSAPP_CLOUD_ENABLED:-false}
-      - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-}
-      - WHATSAPP_BUSINESS_ACCOUNT_ID=${WHATSAPP_BUSINESS_ACCOUNT_ID:-}
-      - WHATSAPP_API_TOKEN=${WHATSAPP_API_TOKEN:-}
-      - WHATSAPP_WEBHOOK_VERIFY_TOKEN=${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-noc_meta_verify_token_2026}
-      - WHATSAPP_APP_SECRET=${WHATSAPP_APP_SECRET:-}
-      - WHATSAPP_TEMPLATE_NAME=${WHATSAPP_TEMPLATE_NAME:-noc_incident_alert}
-      - WHATSAPP_TEMPLATE_LANG=${WHATSAPP_TEMPLATE_LANG:-en}
+      <<: [*backend-env, *whatsapp-env]
     depends_on:
       db:
         condition: service_healthy
@@ -149,6 +157,11 @@ services:
         condition: service_completed_successfully
       redis-broker:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
     networks:
       - backend-internal-net
 
@@ -159,18 +172,9 @@ services:
       dockerfile: Dockerfile
     container_name: noc-celery-config
     restart: unless-stopped
-    command: ["celery", "-A", "app.celery_app.celery", "worker", "-Q", "config", "-c", "1", "-l", "info"]
-    env_file:
-      - .env
+    command: ["celery", "-A", "app.celery_app.celery_app", "worker", "-Q", "config", "-c", "1", "-l", "info"]
     environment:
-      - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
-      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
-      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-      - CELERY_BROKER_URL=redis://redis-broker:6379/0
-      - CACHE_REDIS_URL=redis://redis-cache:6379/0
-      - LIBRENMS_URL=${LIBRENMS_URL}
-      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
+      <<: *backend-env
     depends_on:
       db:
         condition: service_healthy
@@ -180,6 +184,11 @@ services:
         condition: service_healthy
       redis-cache:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1.0'
     networks:
       - backend-internal-net
 
@@ -190,15 +199,9 @@ services:
       dockerfile: Dockerfile
     container_name: noc-celery-beat
     restart: unless-stopped
-    command: ["celery", "-A", "app.celery_app.celery", "beat", "-l", "info"]
+    command: ["celery", "-A", "app.celery_app.celery_app", "beat", "-l", "info"]
     environment:
-      - APP_NAME=${APP_NAME:-NOC Automation Platform}
-      - "SECRET_KEY=${SECRET_KEY:?Error: SECRET_KEY is required}"
-      - "ENCRYPTION_KEY=${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
-      - "DATABASE_SYNC_URL=postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-      - CELERY_BROKER_URL=redis://redis-broker:6379/0
-      - LIBRENMS_URL=${LIBRENMS_URL}
-      - LIBRENMS_TOKEN=${LIBRENMS_TOKEN}
+      <<: *backend-env
     depends_on:
       db:
         condition: service_healthy
@@ -206,7 +209,34 @@ services:
         condition: service_completed_successfully
       redis-broker:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
     networks:
+      - backend-internal-net
+
+  # ── Celery Flower (Task Monitoring Dashboard — H-5) ───────────
+  flower:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: noc-flower
+    restart: unless-stopped
+    command: ["celery", "-A", "app.celery_app.celery_app", "flower", "--port=5555", "--basic-auth=${FLOWER_USER:-admin}:${FLOWER_PASSWORD:-changeme}"]
+    environment:
+      <<: *backend-env
+    depends_on:
+      redis-broker:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    networks:
+      - frontend-net
       - backend-internal-net
 
   # ── Frontend Web Console & Nginx Edge Reverse Proxy ───────────
@@ -220,6 +250,11 @@ services:
       - "80:80"
     depends_on:
       - backend
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.5'
     networks:
       - frontend-net
 

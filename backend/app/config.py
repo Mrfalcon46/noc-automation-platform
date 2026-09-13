@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     # ── Login brute-force protection (C-6) ────────────────────────
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 10
 
+    # ── Self-registration gate (C-3 hardening) ───────────────────
+    REGISTRATION_ENABLED: bool = False  # Default OFF — users must be provisioned by an admin
+
     # ── Database (Async — FastAPI) ───────────────────────────────
     DATABASE_ASYNC_URL: str = "postgresql+asyncpg://noc_admin:noc_secure_pass_2026@db:5432/noc_platform"
 

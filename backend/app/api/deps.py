@@ -23,19 +23,15 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 # ── Database Session ─────────────────────────────────────────────
 async def get_db() -> AsyncSession:
-    """Yield an async database session with auto-commit on success.
+    """Yield an async database session — handlers must commit explicitly.
 
-    The session automatically commits when the request handler completes
-    without exception. On error, the session is rolled back.
-
-    Note: For new endpoints, prefer explicit ``await session.commit()``
-    after mutations for clarity. The auto-commit serves as a safety net
-    for the existing codebase.
+    Route handlers are responsible for calling ``await db.commit()``
+    after mutations. On unhandled exception the session is rolled back
+    automatically to prevent partial writes from being persisted.
     """
     async with AsyncSessionLocal() as session:
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise

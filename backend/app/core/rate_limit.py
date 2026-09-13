@@ -33,3 +33,25 @@ async def is_rate_limited(
     except Exception:
         # Redis down → fail open (availability over strict throttling)
         return False
+
+
+from fastapi import HTTPException, Request, status
+
+
+class RateLimiter:
+    """FastAPI dependency for rate limiting endpoints per client IP."""
+
+    def __init__(self, limit: int = 100, window_seconds: int = 60, prefix: str = "api_rl"):
+        self.limit = limit
+        self.window_seconds = window_seconds
+        self.prefix = prefix
+
+    async def __call__(self, request: Request) -> None:
+        client_ip = request.client.host if request.client else "unknown"
+        key = f"{client_ip}:{request.url.path}"
+        if await is_rate_limited(key, self.limit, self.window_seconds, prefix=self.prefix):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Rate limit exceeded. Please try again later.",
+            )
+

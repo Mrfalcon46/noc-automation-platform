@@ -43,8 +43,17 @@ async def register(
     payload: UserRegisterRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    """Register a new user account — always created as VIEWER (C-3)."""
-    # Check if email already exists
+    """Register a new user account — always created as VIEWER (C-3).
+
+    Registration is disabled by default (REGISTRATION_ENABLED=false).
+    Users should be provisioned via the admin /auth/set-password endpoint.
+    """
+    settings = get_settings()
+    if not settings.REGISTRATION_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-registration is disabled. Contact your administrator to provision an account.",
+        )
     result = await db.execute(select(User).where(User.email == payload.email))
     existing_user = result.scalar_one_or_none()
     if existing_user:
