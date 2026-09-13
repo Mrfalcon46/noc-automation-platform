@@ -93,7 +93,7 @@ async def list_tickets(
         select(Ticket)
         .options(
             selectinload(Ticket.comments),
-            selectinload(Ticket.assignments),
+            selectinload(Ticket.assignments).selectinload(TicketAssignment.engineer),
         )
         .order_by(Ticket.created_at.desc())
     )
@@ -192,7 +192,10 @@ async def create_ticket(
 
     reloaded = await db.execute(
         select(Ticket)
-        .options(selectinload(Ticket.comments), selectinload(Ticket.assignments))
+        .options(
+            selectinload(Ticket.comments),
+            selectinload(Ticket.assignments).selectinload(TicketAssignment.engineer),
+        )
         .where(Ticket.id == ticket.id)
     )
     return reloaded.scalar_one()
@@ -209,7 +212,7 @@ async def get_ticket(
         select(Ticket)
         .options(
             selectinload(Ticket.comments),
-            selectinload(Ticket.assignments),
+            selectinload(Ticket.assignments).selectinload(TicketAssignment.engineer),
         )
         .where(Ticket.id == ticket_id)
     )
@@ -270,7 +273,10 @@ async def update_ticket(
     await db.commit()
     reloaded = await db.execute(
         select(Ticket)
-        .options(selectinload(Ticket.comments), selectinload(Ticket.assignments))
+        .options(
+            selectinload(Ticket.comments),
+            selectinload(Ticket.assignments).selectinload(TicketAssignment.engineer),
+        )
         .where(Ticket.id == ticket.id)
     )
     return reloaded.scalar_one()
@@ -334,7 +340,10 @@ async def assign_ticket_engineer(
         await db.commit()
         reloaded = await db.execute(
             select(Ticket)
-            .options(selectinload(Ticket.comments), selectinload(Ticket.assignments))
+            .options(
+                selectinload(Ticket.comments),
+                selectinload(Ticket.assignments).selectinload(TicketAssignment.engineer),
+            )
             .where(Ticket.id == ticket_id)
         )
         return reloaded.scalar_one()
@@ -376,7 +385,10 @@ async def assign_ticket_engineer(
 
     reloaded = await db.execute(
         select(Ticket)
-        .options(selectinload(Ticket.comments), selectinload(Ticket.assignments))
+        .options(
+            selectinload(Ticket.comments),
+            selectinload(Ticket.assignments).selectinload(TicketAssignment.engineer),
+        )
         .where(Ticket.id == ticket_id)
     )
     return reloaded.scalar_one()

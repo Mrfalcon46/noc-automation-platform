@@ -28,9 +28,17 @@ class EngineerAssignmentEngine:
     @staticmethod
     def _get_least_loaded_engineer(db: Session, tier: int | None = None, on_call_only: bool = False) -> Engineer | None:
         """
-        Find the active engineer with the lowest number of active (open, assigned, in_progress) tickets.
+        Find the active engineer with the lowest number of active (assigned, in_progress) tickets.
         """
-        active_statuses = ["open", "assigned", "in_progress"]
+        # Subquery for latest assignment per ticket
+        latest_assignment_subq = (
+            select(
+                TicketAssignment.ticket_id,
+                func.max(TicketAssignment.id).label("max_id"),
+            )
+            .group_by(TicketAssignment.ticket_id)
+            .subquery()
+        )
 
         # Subquery to count active assigned tickets per engineer
         ticket_count_subq = (
@@ -38,8 +46,9 @@ class EngineerAssignmentEngine:
                 TicketAssignment.engineer_id,
                 func.count(Ticket.id).label("active_ticket_count"),
             )
+            .join(latest_assignment_subq, TicketAssignment.id == latest_assignment_subq.c.max_id)
             .join(Ticket, TicketAssignment.ticket_id == Ticket.id)
-            .where(Ticket.status.in_(active_statuses))
+            .where(Ticket.status.in_(["assigned", "in_progress"]))
             .group_by(TicketAssignment.engineer_id)
             .subquery()
         )

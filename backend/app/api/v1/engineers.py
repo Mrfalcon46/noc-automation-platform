@@ -21,13 +21,13 @@ import secrets as crypto_secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_role
 from app.core.security import hash_password
 from app.models.engineer import AssignmentRule, Engineer, Site
-from app.models.ticket import TicketAssignment
+from app.models.ticket import Ticket, TicketAssignment
 from app.models.user import User, UserRole
 from app.schemas.engineer import (
     AssignmentRuleCreate,
@@ -41,6 +41,30 @@ from app.schemas.engineer import (
 )
 
 router = APIRouter()
+
+
+def get_active_tickets_subquery():
+    """Build subquery for counting active (assigned, in_progress) tickets per engineer based on latest assignment."""
+    latest_assignment_subq = (
+        select(
+            TicketAssignment.ticket_id,
+            func.max(TicketAssignment.id).label("max_id"),
+        )
+        .group_by(TicketAssignment.ticket_id)
+        .subquery()
+    )
+
+    return (
+        select(
+            TicketAssignment.engineer_id,
+            func.count(Ticket.id).label("active_count"),
+        )
+        .join(latest_assignment_subq, TicketAssignment.id == latest_assignment_subq.c.max_id)
+        .join(Ticket, TicketAssignment.ticket_id == Ticket.id)
+        .where(Ticket.status.in_(["assigned", "in_progress"]))
+        .group_by(TicketAssignment.engineer_id)
+        .subquery()
+    )
 
 
 # ── Sites ────────────────────────────────────────────────────────
@@ -153,8 +177,17 @@ async def list_engineers(
     is_on_call: bool | None = Query(None, description="Filter on-call status"),
     site_id: int | None = Query(None, description="Filter by assigned site ID"),
 ):
-    """List NOC engineers with filters."""
-    query = select(Engineer).order_by(Engineer.name.asc())
+    """List NOC engineers with filters and real-time active ticket counts."""
+    active_subq = get_active_tickets_subquery()
+
+    query = (
+        select(
+            Engineer,
+            func.coalesce(active_subq.c.active_count, 0).label("active_tickets_count"),
+        )
+        .outerjoin(active_subq, Engineer.id == active_subq.c.engineer_id)
+        .order_by(Engineer.name.asc())
+    )
 
     if tier is not None:
         query = query.where(Engineer.tier == tier)
@@ -166,7 +199,15 @@ async def list_engineers(
         query = query.where(Engineer.site_id == site_id)
 
     result = await db.execute(query)
-    return result.scalars().all()
+    rows = result.all()
+
+    engineers_out: list[EngineerResponse] = []
+    for engineer, count in rows:
+        resp = EngineerResponse.model_validate(engineer)
+        resp.active_tickets_count = count
+        engineers_out.append(resp)
+
+    return engineers_out
 
 
 @router.post("", response_model=EngineerResponse, status_code=status.HTTP_201_CREATED)
@@ -224,6 +265,7 @@ async def create_engineer(
     response_data = EngineerResponse.model_validate(engineer)
     response_data.role = user_role.value
     response_data.generated_password = plain_password
+    response_data.active_tickets_count = 0
     return response_data
 
 
@@ -233,11 +275,24 @@ async def get_engineer(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """Get single engineer details."""
-    engineer = await db.scalar(select(Engineer).where(Engineer.id == engineer_id))
-    if not engineer:
+    """Get single engineer details with active ticket count."""
+    active_subq = get_active_tickets_subquery()
+    query = (
+        select(
+            Engineer,
+            func.coalesce(active_subq.c.active_count, 0).label("active_tickets_count"),
+        )
+        .outerjoin(active_subq, Engineer.id == active_subq.c.engineer_id)
+        .where(Engineer.id == engineer_id)
+    )
+    result = await db.execute(query)
+    row = result.first()
+    if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engineer not found")
-    return engineer
+    engineer, count = row
+    resp = EngineerResponse.model_validate(engineer)
+    resp.active_tickets_count = count
+    return resp
 
 
 @router.put("/{engineer_id}", response_model=EngineerResponse)
@@ -258,7 +313,16 @@ async def update_engineer(
     await db.flush()
     await db.commit()
     await db.refresh(engineer)
-    return engineer
+
+    active_subq = get_active_tickets_subquery()
+    count = await db.scalar(
+        select(func.coalesce(active_subq.c.active_count, 0))
+        .where(active_subq.c.engineer_id == engineer.id)
+    ) or 0
+
+    resp = EngineerResponse.model_validate(engineer)
+    resp.active_tickets_count = count
+    return resp
 
 
 @router.delete("/{engineer_id}")

@@ -65,18 +65,24 @@ export const TicketsPage = () => {
 
   const handleStatusChange = async (ticketId, newStatus) => {
     try {
-      await ticketsApi.update(ticketId, { status: newStatus });
-      toast.success(`Ticket status updated to ${newStatus}`);
+      const res = await ticketsApi.update(ticketId, { status: newStatus });
+      toast.success(`Ticket status updated to ${newStatus.toUpperCase()}`);
+      if (selectedTicket && selectedTicket.id === ticketId) {
+        setSelectedTicket(res.data);
+      }
       fetchData(false);
     } catch (err) {
-      toast.error('Failed updating ticket status');
+      toast.error('Failed updating ticket status: ' + (err.response?.data?.detail || err.message));
     }
   };
 
   const handleAssignEngineer = async (ticketId, engineerId) => {
     try {
-      await ticketsApi.assign(ticketId, engineerId ? parseInt(engineerId, 10) : null);
-      toast.success('Engineer assigned');
+      const res = await ticketsApi.assign(ticketId, engineerId ? parseInt(engineerId, 10) : null);
+      toast.success(engineerId ? 'Engineer assigned successfully' : 'Ticket unassigned');
+      if (selectedTicket && selectedTicket.id === ticketId) {
+        setSelectedTicket(res.data);
+      }
       fetchData(false);
     } catch (err) {
       toast.error('Assignment failed: ' + (err.response?.data?.detail || err.message));
@@ -206,43 +212,47 @@ export const TicketsPage = () => {
                     No tickets
                   </div>
                 ) : (
-                  colTickets.map((ticket) => (
-                    <div
-                      key={ticket.id}
-                      onClick={() => setSelectedTicket(ticket)}
-                      style={{
-                        padding: '1rem',
-                        borderRadius: 'var(--radius-md)',
-                        background: 'var(--bg-input)',
-                        border: '1px solid var(--border-card)',
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--border-focus)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--border-card)')}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                        <span className="code-pill">{ticket.ticket_number}</span>
-                        <AlertBadge severity={ticket.priority === 'P1' ? 'critical' : ticket.priority === 'P2' ? 'warning' : 'info'} />
-                      </div>
-
-                      <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>
-                        {ticket.title}
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                          <Clock size={12} />
-                          <span>{ticket.created_at ? new Date(ticket.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent'}</span>
+                  colTickets.map((ticket) => {
+                    const assignedEng = ticket.assignments?.[0]?.engineer?.name ||
+                      engineers.find((e) => e.id === ticket.assignments?.[0]?.engineer_id)?.name;
+                    return (
+                      <div
+                        key={ticket.id}
+                        onClick={() => setSelectedTicket(ticket)}
+                        style={{
+                          padding: '1rem',
+                          borderRadius: 'var(--radius-md)',
+                          background: 'var(--bg-input)',
+                          border: '1px solid var(--border-card)',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--border-focus)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--border-card)')}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                          <span className="code-pill">{ticket.ticket_number}</span>
+                          <AlertBadge severity={ticket.priority === 'P1' ? 'critical' : ticket.priority === 'P2' ? 'warning' : 'info'} />
                         </div>
-                        {ticket.assignments?.[0]?.engineer?.name ? (
-                          <span style={{ color: 'var(--text-secondary)' }}>👤 {ticket.assignments[0].engineer.name}</span>
-                        ) : (
-                          <span style={{ color: 'var(--status-critical)' }}>Unassigned</span>
-                        )}
+
+                        <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+                          {ticket.title}
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                            <Clock size={12} />
+                            <span>{ticket.created_at ? new Date(ticket.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent'}</span>
+                          </div>
+                          {assignedEng && ticket.status !== 'open' ? (
+                            <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>👤 {assignedEng}</span>
+                          ) : (
+                            <span style={{ color: 'var(--status-critical)' }}>Unassigned</span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             );
@@ -271,28 +281,52 @@ export const TicketsPage = () => {
                   </td>
                 </tr>
               ) : (
-                tickets.map((ticket) => (
-                  <tr key={ticket.id} onClick={() => setSelectedTicket(ticket)} style={{ cursor: 'pointer' }}>
-                    <td><span className="code-pill">{ticket.ticket_number}</span></td>
-                    <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{ticket.title}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>{ticket.description?.substring(0, 60)}...</div>
-                    </td>
-                    <td><AlertBadge severity={ticket.priority === 'P1' ? 'critical' : ticket.priority === 'P2' ? 'warning' : 'info'} /></td>
-                    <td><span className="badge badge-info">{ticket.status}</span></td>
-                    <td>
-                      <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                        {ticket.assignments?.[0]?.engineer?.name || 'Unassigned'}
-                      </span>
-                    </td>
-                    <td><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{new Date(ticket.created_at).toLocaleString()}</span></td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button className="btn btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); setSelectedTicket(ticket); }}>
-                        Inspect
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                tickets.map((ticket) => {
+                  const assignedEng = ticket.assignments?.[0]?.engineer?.name ||
+                    engineers.find((e) => e.id === ticket.assignments?.[0]?.engineer_id)?.name;
+                  const isClosed = ticket.status === 'closed';
+                  return (
+                    <tr key={ticket.id} onClick={() => setSelectedTicket(ticket)} style={{ cursor: 'pointer' }}>
+                      <td><span className="code-pill">{ticket.ticket_number}</span></td>
+                      <td>
+                        <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{ticket.title}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>{ticket.description?.substring(0, 60)}...</div>
+                      </td>
+                      <td><AlertBadge severity={ticket.priority === 'P1' ? 'critical' : ticket.priority === 'P2' ? 'warning' : 'info'} /></td>
+                      <td>
+                        <span className={`badge ${ticket.status === 'closed' ? 'badge-neutral' : ticket.status === 'resolved' ? 'badge-ok' : ticket.status === 'in_progress' ? 'badge-info' : ticket.status === 'assigned' ? 'badge-warning' : 'badge-danger'}`}>
+                          {ticket.status}
+                        </span>
+                      </td>
+                      <td>
+                        <span style={{ fontSize: '0.85rem', color: assignedEng && ticket.status !== 'open' ? 'var(--text-main)' : 'var(--status-critical)', fontWeight: assignedEng && ticket.status !== 'open' ? 600 : 400 }}>
+                          {assignedEng && ticket.status !== 'open' ? assignedEng : 'Unassigned'}
+                        </span>
+                      </td>
+                      <td><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{new Date(ticket.created_at).toLocaleString()}</span></td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                          {!isClosed && (
+                            <button
+                              className="btn btn-sm btn-secondary"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleStatusChange(ticket.id, 'closed');
+                              }}
+                              title="Close Ticket on Server"
+                            >
+                              <CheckCircle2 size={13} color="var(--status-ok)" />
+                              <span>Close</span>
+                            </button>
+                          )}
+                          <button className="btn btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); setSelectedTicket(ticket); }}>
+                            Inspect
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -304,7 +338,7 @@ export const TicketsPage = () => {
         isOpen={!!selectedTicket}
         onClose={() => setSelectedTicket(null)}
         title={selectedTicket ? `Incident ${selectedTicket.ticket_number} — ${selectedTicket.title}` : 'Ticket Details'}
-        maxWidth="700px"
+        maxWidth="750px"
       >
         {selectedTicket && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -312,8 +346,10 @@ export const TicketsPage = () => {
             <div
               style={{
                 display: 'flex',
+                flexWrap: 'wrap',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: '0.75rem',
                 padding: '0.85rem 1rem',
                 borderRadius: 'var(--radius-md)',
                 background: 'var(--bg-input)',
@@ -328,7 +364,7 @@ export const TicketsPage = () => {
                   value={selectedTicket.status}
                   onChange={(e) => handleStatusChange(selectedTicket.id, e.target.value)}
                 >
-                  <option value="open">Open</option>
+                  <option value="open">Open (Unassigned)</option>
                   <option value="assigned">Assigned</option>
                   <option value="in_progress">In Progress</option>
                   <option value="resolved">Resolved</option>
@@ -347,10 +383,43 @@ export const TicketsPage = () => {
                   <option value="">Unassigned</option>
                   {engineers.map((eng) => (
                     <option key={eng.id} value={eng.id}>
-                      {eng.name} (Tier {eng.tier})
+                      {eng.name} (Tier {eng.tier}) {eng.is_on_call ? '— ON CALL' : ''} ({eng.active_tickets_count || 0} active)
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* Quick Workflow Buttons */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                {selectedTicket.status !== 'in_progress' && selectedTicket.status !== 'resolved' && selectedTicket.status !== 'closed' && (
+                  <button
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => handleStatusChange(selectedTicket.id, 'in_progress')}
+                    title="Mark In Progress"
+                  >
+                    <span>In Progress</span>
+                  </button>
+                )}
+                {selectedTicket.status !== 'resolved' && selectedTicket.status !== 'closed' && (
+                  <button
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => handleStatusChange(selectedTicket.id, 'resolved')}
+                    title="Mark Resolved"
+                  >
+                    <CheckCircle2 size={13} color="var(--status-ok)" />
+                    <span>Resolve</span>
+                  </button>
+                )}
+                {selectedTicket.status !== 'closed' && (
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => handleStatusChange(selectedTicket.id, 'closed')}
+                    title="Close Ticket"
+                  >
+                    <CheckCircle2 size={13} />
+                    <span>Close Ticket</span>
+                  </button>
+                )}
               </div>
             </div>
 

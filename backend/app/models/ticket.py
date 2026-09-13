@@ -70,10 +70,10 @@ class Ticket(Base):
     device = relationship("Device")
     created_by = relationship("User", foreign_keys=[created_by_id])
     comments: Mapped[list["TicketComment"]] = relationship(
-        "TicketComment", back_populates="ticket", cascade="all, delete-orphan"
+        "TicketComment", back_populates="ticket", cascade="all, delete-orphan", order_by="desc(TicketComment.id)"
     )
     assignments: Mapped[list["TicketAssignment"]] = relationship(
-        "TicketAssignment", back_populates="ticket", cascade="all, delete-orphan"
+        "TicketAssignment", back_populates="ticket", cascade="all, delete-orphan", order_by="desc(TicketAssignment.id)"
     )
 
     def __repr__(self) -> str:
@@ -102,7 +102,7 @@ class TicketComment(Base):
 
     # Relationships
     ticket: Mapped[Ticket] = relationship("Ticket", back_populates="comments")
-    author = relationship("User", foreign_keys=[author_id])
+    author = relationship("User", foreign_keys=[author_id], lazy="selectin")
 
     def __repr__(self) -> str:
         return f"<TicketComment(id={self.id}, ticket_id={self.ticket_id})>"
@@ -132,8 +132,8 @@ class TicketAssignment(Base):
 
     # Relationships
     ticket: Mapped[Ticket] = relationship("Ticket", back_populates="assignments")
-    engineer = relationship("Engineer", back_populates="ticket_assignments")
-    assigned_by = relationship("User", foreign_keys=[assigned_by_id])
+    engineer = relationship("Engineer", back_populates="ticket_assignments", lazy="selectin")
+    assigned_by = relationship("User", foreign_keys=[assigned_by_id], lazy="selectin")
 
     def __repr__(self) -> str:
-        return f"<TicketAssignment(ticket_id={self.ticket_id}, engineer_id={self.engineer_id})>"
+        return f"<TicketAssignment(ticket_id={self.id}, engineer_id={self.engineer_id})>"

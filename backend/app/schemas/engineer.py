@@ -65,6 +65,7 @@ class EngineerResponse(EngineerBase):
     updated_at: datetime
     role: str | None = "engineer"
     generated_password: str | None = None
+    active_tickets_count: int = 0
 
     model_config = {"from_attributes": True}
 

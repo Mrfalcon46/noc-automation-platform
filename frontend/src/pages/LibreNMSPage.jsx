@@ -31,6 +31,8 @@ export const LibreNMSPage = () => {
     is_configured: false,
     managed_device_count: 0,
   });
+  const [connectionStatus, setConnectionStatus] = useState('checking'); // 'connected' | 'disconnected' | 'checking' | 'unconfigured'
+  const [connectionError, setConnectionError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -42,17 +44,41 @@ export const LibreNMSPage = () => {
     setLoading(true);
     try {
       const res = await librenmsApi.getConfig();
+      const cfg = res.data;
       setConfig((prev) => ({
         ...prev,
-        ...res.data,
+        ...cfg,
         token: '',
       }));
+
+      if (!cfg.is_configured || !cfg.url) {
+        setConnectionStatus('unconfigured');
+        setConnectionError('');
+      } else {
+        setConnectionStatus('checking');
+        try {
+          const testRes = await librenmsApi.testConnection({ url: cfg.url });
+          if (testRes.data?.connected) {
+            setConnectionStatus('connected');
+            setConnectionError('');
+          } else {
+            setConnectionStatus('disconnected');
+            setConnectionError(testRes.data?.error || 'Connection failed');
+          }
+        } catch (connErr) {
+          setConnectionStatus('disconnected');
+          setConnectionError(connErr.response?.data?.detail || connErr.message || 'API unreachable');
+        }
+      }
+
       if (showToast) {
         toast.success('LibreNMS configuration loaded');
       }
     } catch (err) {
       console.error('Failed fetching LibreNMS config', err);
       toast.error('Failed to load LibreNMS configuration');
+      setConnectionStatus('disconnected');
+      setConnectionError(err.response?.data?.detail || err.message || 'Failed loading config');
     } finally {
       setLoading(false);
     }
@@ -74,6 +100,8 @@ export const LibreNMSPage = () => {
       };
       const res = await librenmsApi.testConnection(payload);
       if (res.data.connected) {
+        setConnectionStatus('connected');
+        setConnectionError('');
         setTestResult({
           success: true,
           message: res.data.message || 'LibreNMS REST API v0 Handshake Verified',
@@ -81,6 +109,8 @@ export const LibreNMSPage = () => {
         });
         toast.success('LibreNMS API connected successfully');
       } else {
+        setConnectionStatus('disconnected');
+        setConnectionError(res.data.error || 'Connection failed');
         setTestResult({
           success: false,
           message: res.data.error || 'Connection failed or token rejected',
@@ -89,6 +119,8 @@ export const LibreNMSPage = () => {
       }
     } catch (err) {
       const msg = err.response?.data?.detail || err.message;
+      setConnectionStatus('disconnected');
+      setConnectionError(msg);
       setTestResult({ success: false, message: msg });
       toast.error('Connection test error: ' + msg);
     } finally {
@@ -115,6 +147,8 @@ export const LibreNMSPage = () => {
         token: '',
       }));
       toast.success('LibreNMS integration settings saved');
+      // Re-verify live connection
+      fetchConfig(false);
     } catch (err) {
       toast.error('Failed saving settings: ' + (err.response?.data?.detail || err.message));
     } finally {
@@ -138,11 +172,15 @@ export const LibreNMSPage = () => {
       }));
 
       if (!testRes.data?.connected) {
+        setConnectionStatus('disconnected');
+        setConnectionError(testRes.data?.error || 'Connection failed');
         toast.error(`Cannot sync: LibreNMS API is unreachable (${testRes.data?.error || 'Connection failed'}).`);
         setSyncing(false);
         return;
       }
 
+      setConnectionStatus('connected');
+      setConnectionError('');
       const res = await librenmsApi.syncNow();
       toast.success(res.data?.message || 'LibreNMS synchronization job dispatched successfully');
       fetchConfig(false);
@@ -190,13 +228,51 @@ export const LibreNMSPage = () => {
         <div className="stat-card">
           <div className="stat-card-top">
             <span className="stat-label">Integration Status</span>
-            <Activity size={18} color={config.is_configured ? 'var(--status-ok)' : 'var(--status-warning)'} />
+            <Activity
+              size={18}
+              color={
+                connectionStatus === 'connected'
+                  ? 'var(--status-ok)'
+                  : connectionStatus === 'disconnected'
+                  ? 'var(--status-critical)'
+                  : connectionStatus === 'checking'
+                  ? 'var(--primary)'
+                  : 'var(--status-warning)'
+              }
+            />
           </div>
-          <div className="stat-value" style={{ fontSize: '1.5rem', color: config.is_configured ? 'var(--status-ok)' : 'var(--status-warning)' }}>
-            {config.is_configured ? 'CONNECTED' : 'NOT CONFIGURED'}
+          <div
+            className="stat-value"
+            style={{
+              fontSize: '1.5rem',
+              color:
+                connectionStatus === 'connected'
+                  ? 'var(--status-ok)'
+                  : connectionStatus === 'disconnected'
+                  ? 'var(--status-critical)'
+                  : connectionStatus === 'checking'
+                  ? 'var(--primary)'
+                  : 'var(--status-warning)',
+            }}
+          >
+            {connectionStatus === 'connected'
+              ? 'CONNECTED'
+              : connectionStatus === 'disconnected'
+              ? 'DISCONNECTED'
+              : connectionStatus === 'checking'
+              ? 'CHECKING...'
+              : 'NOT CONFIGURED'}
           </div>
           <div className="stat-footer">
-            <span>{config.is_configured ? 'Live REST API v0 Polling Active' : 'API token required'}</span>
+            <span>
+              {connectionStatus === 'connected'
+                ? 'Live REST API v0 Handshake Verified'
+                : connectionStatus === 'disconnected'
+                ? connectionError || 'API endpoint unreachable or token rejected'
+                : connectionStatus === 'checking'
+                ? 'Validating live API handshake...'
+                : 'API token & server URL required'}
+            </span>
           </div>
         </div>
 

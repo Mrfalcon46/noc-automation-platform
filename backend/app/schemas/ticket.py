@@ -6,6 +6,18 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.schemas.engineer import EngineerResponse
+
+
+# ── Author Brief Schema ──────────────────────────────────────────
+class UserBriefResponse(BaseModel):
+    id: int
+    email: str
+    full_name: str | None = None
+    role: str
+
+    model_config = {"from_attributes": True}
+
 
 # ── TicketComment Schemas ────────────────────────────────────────
 class TicketCommentBase(BaseModel):
@@ -22,6 +34,7 @@ class TicketCommentResponse(TicketCommentBase):
     ticket_id: int
     author_id: int | None = None
     created_at: datetime
+    author: UserBriefResponse | None = None
 
     model_config = {"from_attributes": True}
 
@@ -39,6 +52,7 @@ class TicketAssignmentResponse(BaseModel):
     assigned_by_id: int | None = None
     assignment_reason: str | None = None
     assigned_at: datetime
+    engineer: EngineerResponse | None = None
 
     model_config = {"from_attributes": True}
 
