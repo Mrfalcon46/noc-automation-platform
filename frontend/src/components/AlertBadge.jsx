@@ -6,18 +6,24 @@ export const AlertBadge = ({ severity }) => {
   let badgeClass = 'badge-info';
   let label = severity;
 
-  if (sev === 'critical' || sev === 'p1' || sev === 'down') {
+  if (sev === 'critical' || sev === 'p1' || sev === 'down' || sev === 'failed') {
     badgeClass = 'badge-critical';
-  } else if (sev === 'warning' || sev === 'p2') {
+  } else if (sev === 'warning' || sev === 'p2' || sev === 'partially_failed' || sev === 'assigned') {
     badgeClass = 'badge-warning';
-  } else if (sev === 'ok' || sev === 'online' || sev === 'resolved' || sev === 'active') {
+  } else if (sev === 'ok' || sev === 'online' || sev === 'resolved' || sev === 'active' || sev === 'completed') {
     badgeClass = 'badge-ok';
+  } else if (sev === 'running' || sev === 'in_progress') {
+    badgeClass = 'badge-info';
+  } else {
+    badgeClass = 'badge-neutral';
   }
 
   return (
     <span className={`badge ${badgeClass}`}>
-      <span className="pulse-dot"></span>
-      {label}
+      {(badgeClass === 'badge-critical' || badgeClass === 'badge-ok' || badgeClass === 'badge-info') && (
+        <span className="pulse-dot" />
+      )}
+      <span>{label}</span>
     </span>
   );
 };

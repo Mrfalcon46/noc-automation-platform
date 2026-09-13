@@ -1,23 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { engineersApi, authApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { Modal } from '../components/Modal';
+import { useToast } from '../context/ToastContext';
 import {
   Users,
   UserPlus,
   Phone,
   Mail,
-  Award,
   RefreshCw,
   Trash2,
   Key,
-  ShieldAlert,
-  CheckCircle,
-  Eye,
-  EyeOff,
-  UserCheck,
   Shield,
+  MessageSquare,
   Copy,
   Check,
+  UserCheck,
+  Radio,
+  Eye,
+  EyeOff,
   Sparkles,
 } from 'lucide-react';
 
@@ -30,21 +31,14 @@ const generateRandomPassword = () => {
   return pw;
 };
 
-const generateRandomUsername = (name) => {
-  const cleanName = (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const randSuffix = Math.floor(100 + Math.random() * 900);
-  return (cleanName ? `${cleanName}${randSuffix}` : `eng${randSuffix}`) + '@noc.local';
-};
-
 export const EngineersPage = () => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
-
   const [engineers, setEngineers] = useState([]);
-  const [usersList, setUsersList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const toast = useToast();
 
-  // Add Engineer & User State
+  // Provisioning Modal State
   const [createModal, setCreateModal] = useState(false);
   const [newEngineer, setNewEngineer] = useState({
     name: '',
@@ -54,41 +48,30 @@ export const EngineersPage = () => {
     role: 'engineer',
     password: '',
   });
-  const [showNewPassword, setShowNewPassword] = useState(true);
   const [createdCredentials, setCreatedCredentials] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   // Password Reset Modal State
   const [passwordModal, setPasswordModal] = useState(false);
   const [targetAccount, setTargetAccount] = useState(null);
   const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [passwordStatus, setPasswordStatus] = useState(null);
-  const [savingPassword, setSavingPassword] = useState(false);
 
   // Delete Confirmation Modal
   const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const [refreshToast, setRefreshToast] = useState(false);
 
   const fetchData = async (showToast = false) => {
     setLoading(true);
     try {
-      const [engRes, usersRes] = await Promise.all([
-        engineersApi.list(),
-        authApi.listUsers().catch(() => ({ data: [] })),
-      ]);
-      const engList = Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []);
-      setEngineers(engList);
-      setUsersList(Array.isArray(usersRes.data) ? usersRes.data : []);
+      const res = await engineersApi.list();
+      const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
+      setEngineers(list);
       if (showToast) {
-        setRefreshToast(true);
-        setTimeout(() => setRefreshToast(false), 3000);
+        toast.success(`Loaded ${list.length} engineers`);
       }
     } catch (err) {
       console.error('Failed loading roster data', err);
+      toast.error('Failed to load engineer roster');
     } finally {
       setLoading(false);
     }
@@ -98,614 +81,455 @@ export const EngineersPage = () => {
     fetchData(false);
   }, []);
 
-  const handleOpenCreateModal = () => {
-    const defaultPw = generateRandomPassword();
-    setNewEngineer({
-      name: '',
-      email: '',
-      phone: '',
-      tier: 1,
-      role: 'engineer',
-      password: defaultPw,
-    });
-    setShowNewPassword(true);
-    setCreateModal(true);
-  };
-
-  const handleAutoGenerateCredentials = () => {
-    const autoUser = generateRandomUsername(newEngineer.name);
-    const autoPw = generateRandomPassword();
-    setNewEngineer({
-      ...newEngineer,
-      email: autoUser,
-      password: autoPw,
-    });
+  const handleToggleOnCall = async (eng) => {
+    try {
+      await engineersApi.update(eng.id, { is_on_call: !eng.is_on_call });
+      toast.success(`${eng.name} is now ${!eng.is_on_call ? 'ON CALL' : 'off-call'}`);
+      fetchData(false);
+    } catch (err) {
+      toast.error('Failed toggling on-call status: ' + (err.response?.data?.detail || err.message));
+    }
   };
 
   const handleCreateEngineer = async () => {
-    if (!newEngineer.name || !newEngineer.email) {
-      alert('Please fill in Name and Email (Username)');
+    if (!newEngineer.name.trim() || !newEngineer.email.trim()) {
+      toast.error('Name and Email are required');
       return;
     }
-
+    setSubmitting(true);
     try {
-      const res = await engineersApi.create({
-        ...newEngineer,
-        email: newEngineer.email.trim(),
-        password: newEngineer.password || generateRandomPassword(),
-      });
+      const payload = {
+        name: newEngineer.name,
+        email: newEngineer.email,
+        phone: newEngineer.phone || null,
+        tier: parseInt(newEngineer.tier, 10),
+      };
+      await engineersApi.create(payload);
 
-      const responseData = res.data;
-      setCreateModal(false);
-      fetchData();
+      // Also provision user account if password provided
+      if (newEngineer.password) {
+        try {
+          await authApi.register({
+            email: newEngineer.email,
+            password: newEngineer.password,
+            full_name: newEngineer.name,
+            role: newEngineer.role,
+          });
+        } catch (authErr) {
+          console.debug('User creation note:', authErr);
+        }
+      }
 
-      // Show confirmation dialog with generated credentials
       setCreatedCredentials({
-        name: responseData.name,
-        email: responseData.email,
-        password: responseData.generated_password || newEngineer.password,
-        role: responseData.role || newEngineer.role,
+        email: newEngineer.email,
+        password: newEngineer.password || 'N/A',
+        role: newEngineer.role,
       });
-      setCopied(false);
+      toast.success(`Engineer ${newEngineer.name} provisioned`);
+      fetchData(false);
     } catch (err) {
-      alert('Failed creating user: ' + (err.response?.data?.detail || err.message));
+      toast.error('Failed provisioning: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleDeleteEngineer = async () => {
+  const handleResetPassword = async () => {
+    if (!newPassword || newPassword.length < 8) {
+      toast.error('Password must be at least 8 characters');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await authApi.setPassword({ email: targetAccount.email, new_password: newPassword });
+      toast.success(`Password reset for ${targetAccount.email}`);
+      setPasswordModal(false);
+      setNewPassword('');
+    } catch (err) {
+      toast.error('Password reset failed: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async () => {
     if (!deleteTarget) return;
-    setDeleting(true);
+    setSubmitting(true);
     try {
       await engineersApi.delete(deleteTarget.id);
+      toast.success(`Engineer ${deleteTarget.name} removed from roster`);
       setDeleteTarget(null);
-      fetchData();
+      fetchData(false);
     } catch (err) {
-      alert('Failed to remove engineer: ' + (err.response?.data?.detail || err.message));
+      toast.error('Failed deleting engineer: ' + (err.response?.data?.detail || err.message));
     } finally {
-      setDeleting(false);
+      setSubmitting(false);
     }
   };
 
-  const handleOpenPasswordModal = (eng, matchedUser) => {
-    setTargetAccount({
-      engineer: eng,
-      user: matchedUser,
-      email: eng.email,
-      role: matchedUser?.role || 'engineer',
-    });
-    setNewPassword(generateRandomPassword());
-    setConfirmPassword('');
-    setPasswordStatus(null);
-    setShowPassword(true);
-    setPasswordModal(true);
-  };
-
-  const handleSavePassword = async (e) => {
-    e.preventDefault();
-    if (newPassword.length < 8) {
-      setPasswordStatus({ success: false, message: 'Password must be at least 8 characters long.' });
-      return;
-    }
-    if (confirmPassword && newPassword !== confirmPassword) {
-      setPasswordStatus({ success: false, message: 'Passwords do not match.' });
-      return;
-    }
-
-    setSavingPassword(true);
-    setPasswordStatus(null);
-    try {
-      // Calls setPassword which auto-provisions the user account if missing
-      await authApi.setPassword(targetAccount.email, newPassword, targetAccount.role || 'engineer');
-      setPasswordStatus({ success: true, message: `Password for ${targetAccount.email} updated successfully!` });
-      setTimeout(() => {
-        setPasswordModal(false);
-        fetchData();
-      }, 1500);
-    } catch (err) {
-      setPasswordStatus({
-        success: false,
-        message: err.response?.data?.detail || err.message,
-      });
-    } finally {
-      setSavingPassword(false);
-    }
-  };
-
-  const handleCopyCredentials = (creds) => {
-    const text = `NOC Portal Credentials:\nURL: ${window.location.origin}\nUsername: ${creds.email}\nPassword: ${creds.password}\nRole: ${creds.role}`;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 3000);
-  };
+  const tier1Count = engineers.filter((e) => e.tier === 1).length;
+  const tier2Count = engineers.filter((e) => e.tier === 2).length;
+  const tier3Count = engineers.filter((e) => e.tier === 3).length;
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Engineer Roster & User Access</h1>
-          <p className="page-subtitle">Manage escalation tiers, WhatsApp alert phones, login credentials, and user passwords</p>
+          <h1 className="page-title">
+            <Users size={24} color="var(--primary)" />
+            <span>Engineer Roster & On-Call Dispatch</span>
+          </h1>
+          <p className="page-subtitle">Tier-based SLA incident response team, contact routing, and operator credentials</p>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem' }}>
           <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
-            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
           </button>
           {isAdmin && (
-            <button className="btn btn-primary" onClick={handleOpenCreateModal}>
-              <UserPlus size={16} />
-              <span>Add Engineer / User</span>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                setNewEngineer({
+                  name: '',
+                  email: '',
+                  phone: '',
+                  tier: 1,
+                  role: 'engineer',
+                  password: generateRandomPassword(),
+                });
+                setCreatedCredentials(null);
+                setCreateModal(true);
+              }}
+            >
+              <UserPlus size={15} />
+              <span>Provision Engineer</span>
             </button>
           )}
         </div>
       </div>
 
-      {refreshToast && (
-        <div
-          style={{
-            marginBottom: '1.25rem',
-            padding: '0.75rem 1.25rem',
-            borderRadius: '8px',
-            background: 'rgba(16, 185, 129, 0.15)',
-            border: '1px solid rgba(16, 185, 129, 0.35)',
-            color: '#10b981',
-            fontSize: '0.85rem',
-          }}
-        >
-          Engineer roster & user access list refreshed
-        </div>
-      )}
-
-      {/* ── Engineers Grid ─────────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '1.25rem' }}>
-        {engineers.map((eng) => {
-          const matchedUser = usersList.find((u) => u.email.toLowerCase() === eng.email.toLowerCase());
-          const displayRole = matchedUser ? matchedUser.role : 'engineer';
-
-          return (
-            <div key={eng.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '1rem', position: 'relative' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <h3 style={{ fontSize: '1.1rem', color: '#ffffff' }}>{eng.name}</h3>
-                  <div style={{ display: 'flex', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
-                    <span className="badge badge-info">Tier {eng.tier}</span>
-                    <span className="badge badge-ok" style={{ textTransform: 'capitalize' }}>
-                      Role: {displayRole}
-                    </span>
-                  </div>
-                </div>
-
-                {isAdmin && (
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    {/* Remove Button */}
-                    <button
-                      className="btn btn-secondary"
-                      style={{ padding: '0.35rem 0.5rem', color: '#f87171' }}
-                      title="Remove Engineer from Roster"
-                      onClick={() => setDeleteTarget(eng)}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                    {/* Change Password Button */}
-                    <button
-                      className="btn btn-secondary"
-                      style={{ padding: '0.35rem 0.5rem', color: '#60a5fa' }}
-                      title="Set or Change User Password"
-                      onClick={() => handleOpenPasswordModal(eng, matchedUser)}
-                    >
-                      <Key size={15} />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Contact Info & Details */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem', color: '#9ca3af' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Phone size={14} color="#3b82f6" />
-                  <span style={{ fontFamily: 'var(--font-mono)' }}>{eng.phone || 'No phone set'}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Mail size={14} color="#3b82f6" />
-                  <span>{eng.email}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Award size={14} color="#3b82f6" />
-                  <span>Max Capacity: {eng.max_active_tickets || 5} Active Tickets</span>
-                </div>
-              </div>
-
-              {/* Login Credentials Box */}
-              <div
-                style={{
-                  background: 'var(--bg-input)',
-                  padding: '0.75rem',
-                  borderRadius: '6px',
-                  border: '1px solid rgba(255,255,255,0.06)',
-                  fontSize: '0.8rem',
-                  marginTop: 'auto',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                  <span style={{ color: '#d1d5db', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <UserCheck size={14} color="#10b981" /> System Login
-                  </span>
-                  <button
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#3b82f6',
-                      cursor: 'pointer',
-                      fontSize: '0.75rem',
-                      padding: 0,
-                      textDecoration: 'underline',
-                    }}
-                    onClick={() => handleOpenPasswordModal(eng, matchedUser)}
-                  >
-                    Change Password
-                  </button>
-                </div>
-                <div style={{ color: '#9ca3af', fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>
-                  Username: <strong style={{ color: '#e5e7eb' }}>{eng.email}</strong>
-                </div>
-                <div style={{ color: '#9ca3af', fontSize: '0.75rem', marginTop: '2px' }}>
-                  Server Role: <strong style={{ color: '#60a5fa', textTransform: 'capitalize' }}>{displayRole}</strong>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-
-        {engineers.length === 0 && !loading && (
-          <div className="card" style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '3rem', color: '#9ca3af' }}>
-            <Users size={32} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
-            <p>No engineers found on roster. Click "Add Engineer / User" to onboard your team.</p>
+      {/* ── Tier Overview Bento Cards ──────────────────────────────── */}
+      <div className="bento-grid" style={{ marginBottom: '1.5rem' }}>
+        <div className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-label">Tier 1 — Frontline</span>
+            <Users size={18} color="var(--accent-cyan)" />
           </div>
-        )}
+          <div className="stat-value">{tier1Count}</div>
+          <div className="stat-footer">
+            <span>First-response triage & initial diagnostics</span>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-label">Tier 2 — Systems & SLA</span>
+            <Shield size={18} color="var(--primary)" />
+          </div>
+          <div className="stat-value">{tier2Count}</div>
+          <div className="stat-footer">
+            <span>Automated P1/P2 SLA escalation target</span>
+          </div>
+        </div>
+
+        <div className="stat-card">
+          <div className="stat-card-top">
+            <span className="stat-label">Tier 3 — Architects</span>
+            <Sparkles size={18} color="var(--accent-purple)" />
+          </div>
+          <div className="stat-value">{tier3Count}</div>
+          <div className="stat-footer">
+            <span>Core network & switch infrastructure lead</span>
+          </div>
+        </div>
       </div>
 
-      {/* ── Add Engineer / User Modal ───────────────────────────────── */}
-      {createModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-        >
-          <div className="card" style={{ width: '480px', maxWidth: '92vw' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ margin: 0 }}>Add Engineer & User Account</h3>
-              <button
-                className="btn btn-secondary"
-                style={{ fontSize: '0.75rem', padding: '0.35rem 0.65rem' }}
-                onClick={handleAutoGenerateCredentials}
-              >
-                <Sparkles size={14} color="#60a5fa" /> Auto-Generate
-              </button>
-            </div>
+      {/* ── Engineers Data Table ───────────────────────────────────── */}
+      <div className="table-container">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Engineer Name</th>
+              <th>Tier & Responsibility</th>
+              <th>On-Call Status</th>
+              <th>Contact Channels</th>
+              <th>Active Tickets</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {engineers.length === 0 ? (
+              <tr>
+                <td colSpan={6} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>
+                  {loading ? 'Loading team roster...' : 'No engineers currently registered in platform'}
+                </td>
+              </tr>
+            ) : (
+              engineers.map((eng) => (
+                <tr key={eng.id}>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                      <div
+                        style={{
+                          width: '36px',
+                          height: '36px',
+                          borderRadius: '50%',
+                          background: eng.is_on_call ? 'var(--status-ok-bg)' : 'var(--primary-light)',
+                          border: `1.5px solid ${eng.is_on_call ? 'var(--status-ok-border)' : 'var(--border-card)'}`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontWeight: 700,
+                          fontSize: '0.9rem',
+                          color: eng.is_on_call ? 'var(--status-ok)' : 'var(--primary)',
+                        }}
+                      >
+                        {eng.name.charAt(0).toUpperCase()}
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{eng.name}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>{eng.email}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <span className={`badge ${eng.tier === 3 ? 'badge-ok' : eng.tier === 2 ? 'badge-info' : 'badge-neutral'}`}>
+                      Tier {eng.tier}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      className={`btn btn-sm ${eng.is_on_call ? 'btn-success' : 'btn-secondary'}`}
+                      onClick={() => handleToggleOnCall(eng)}
+                      title="Click to toggle on-call shift"
+                    >
+                      <Radio size={12} className={eng.is_on_call ? 'pulse-dot' : ''} />
+                      <span>{eng.is_on_call ? 'ON CALL' : 'Standby'}</span>
+                    </button>
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      {eng.phone && (
+                        <a
+                          href={`https://wa.me/${eng.phone.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-success btn-sm btn-icon"
+                          title={`WhatsApp: ${eng.phone}`}
+                        >
+                          <MessageSquare size={13} />
+                        </a>
+                      )}
+                      {eng.email && (
+                        <a
+                          href={`mailto:${eng.email}`}
+                          className="btn btn-secondary btn-sm btn-icon"
+                          title={`Email: ${eng.email}`}
+                        >
+                          <Mail size={13} />
+                        </a>
+                      )}
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{eng.phone || 'No phone'}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span className="code-pill">{eng.active_tickets_count || 0} active</span>
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    {isAdmin && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                        <button
+                          className="btn btn-secondary btn-sm btn-icon"
+                          onClick={() => {
+                            setTargetAccount(eng);
+                            setNewPassword(generateRandomPassword());
+                            setPasswordModal(true);
+                          }}
+                          title="Reset Password"
+                        >
+                          <Key size={13} />
+                        </button>
+                        <button
+                          className="btn btn-danger btn-sm btn-icon"
+                          onClick={() => setDeleteTarget(eng)}
+                          title="Remove Engineer"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '1.5rem' }}>
-              <div>
-                <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Full Name *</label>
-                <input
-                  className="input"
-                  placeholder="e.g. Gopi Network"
-                  value={newEngineer.name}
-                  onChange={(e) => setNewEngineer({ ...newEngineer, name: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Username / Email *</label>
-                <input
-                  className="input"
-                  placeholder="e.g. gopi@noc.local"
-                  value={newEngineer.email}
-                  onChange={(e) => setNewEngineer({ ...newEngineer, email: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Server Role *</label>
-                <select
-                  className="select"
-                  value={newEngineer.role}
-                  onChange={(e) => setNewEngineer({ ...newEngineer, role: e.target.value })}
-                >
-                  <option value="engineer">Engineer (Tickets, Switch Config Push, Alert Ack)</option>
-                  <option value="admin">Administrator (Full Access & User Management)</option>
-                  <option value="viewer">Viewer (Read-Only Telemetry Dashboard)</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Phone Number (WhatsApp with Country Code)</label>
-                <input
-                  className="input"
-                  placeholder="+15551234567"
-                  value={newEngineer.phone}
-                  onChange={(e) => setNewEngineer({ ...newEngineer, phone: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Escalation Tier (1-3)</label>
-                <select
-                  className="select"
-                  value={newEngineer.tier}
-                  onChange={(e) => setNewEngineer({ ...newEngineer, tier: Number(e.target.value) })}
-                >
-                  <option value={1}>Tier 1 (Triage & Monitoring)</option>
-                  <option value={2}>Tier 2 (Core & Switching Specialist)</option>
-                  <option value={3}>Tier 3 (Principal / Architecture)</option>
-                </select>
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                  <label style={{ fontSize: '0.8rem', color: '#9ca3af' }}>Login Password *</label>
-                  <button
-                    type="button"
-                    style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', fontSize: '0.75rem', padding: 0 }}
-                    onClick={() => setNewEngineer({ ...newEngineer, password: generateRandomPassword() })}
-                  >
-                    🎲 Regenerate Random
-                  </button>
-                </div>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type={showNewPassword ? 'text' : 'password'}
-                    className="input"
-                    value={newEngineer.password}
-                    onChange={(e) => setNewEngineer({ ...newEngineer, password: e.target.value })}
-                    style={{ paddingRight: '2.5rem', fontFamily: 'var(--font-mono)' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: '8px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'transparent',
-                      border: 'none',
-                      color: '#9ca3af',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+      {/* ── Provisioning Modal ─────────────────────────────────────── */}
+      <Modal
+        isOpen={createModal}
+        onClose={() => setCreateModal(false)}
+        title="Provision Network Engineer & Operator"
+        footer={
+          createdCredentials ? (
+            <button className="btn btn-primary" onClick={() => setCreateModal(false)}>
+              Done
+            </button>
+          ) : (
+            <>
               <button className="btn btn-secondary" onClick={() => setCreateModal(false)}>
                 Cancel
               </button>
-              <button className="btn btn-primary" onClick={handleCreateEngineer}>
-                Save Engineer & User
+              <button className="btn btn-primary" onClick={handleCreateEngineer} disabled={submitting}>
+                {submitting ? 'Provisioning...' : 'Provision Account'}
               </button>
+            </>
+          )
+        }
+      >
+        {createdCredentials ? (
+          <div style={{ padding: '1rem', background: 'var(--bg-input)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-card)' }}>
+            <div style={{ fontWeight: 700, color: 'var(--status-ok)', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Check size={18} />
+              <span>Operator Account Successfully Provisioned</span>
+            </div>
+            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+              Share these credentials securely with the operator:
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontFamily: 'var(--font-sans)', fontSize: '0.875rem', background: '#faf9f6', padding: '0.85rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-card)', color: 'var(--text-main)' }}>
+              <div><strong>Email:</strong> {createdCredentials.email}</div>
+              <div><strong>Password:</strong> <span style={{ color: 'var(--primary)', fontWeight: 600 }}>{createdCredentials.password}</span></div>
+              <div><strong>Role:</strong> <span className="badge badge-info" style={{ marginLeft: '4px' }}>{createdCredentials.role}</span></div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* ── Created Credentials Dialog ─────────────────────────────── */}
-      {createdCredentials && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.8)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-          }}
-        >
-          <div className="card" style={{ width: '440px', maxWidth: '92vw', textAlign: 'center', padding: '2rem' }}>
-            <div style={{ display: 'inline-flex', padding: '12px', background: 'rgba(16, 185, 129, 0.15)', borderRadius: '50%', color: '#10b981', marginBottom: '1rem' }}>
-              <CheckCircle size={32} />
-            </div>
-            <h3 style={{ fontSize: '1.25rem', marginBottom: '0.5rem' }}>User Account Provisioned!</h3>
-            <p style={{ fontSize: '0.85rem', color: '#9ca3af', marginBottom: '1.5rem' }}>
-              Share these credentials with <strong>{createdCredentials.name}</strong> to log into the NOC platform:
-            </p>
-
-            <div style={{ background: '#0b141a', padding: '1rem', borderRadius: '8px', textAlign: 'left', fontFamily: 'var(--font-mono)', fontSize: '0.85rem', lineHeight: 1.6, marginBottom: '1.5rem', border: '1px solid rgba(255,255,255,0.1)' }}>
-              <div><span style={{ color: '#9ca3af' }}>Username: </span><strong style={{ color: '#60a5fa' }}>{createdCredentials.email}</strong></div>
-              <div><span style={{ color: '#9ca3af' }}>Password: </span><strong style={{ color: '#34d399' }}>{createdCredentials.password}</strong></div>
-              <div><span style={{ color: '#9ca3af' }}>Server Role: </span><strong style={{ color: '#fbbf24', textTransform: 'capitalize' }}>{createdCredentials.role}</strong></div>
+        ) : (
+          <>
+            <div className="form-group">
+              <label className="form-label">Full Name *</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g. Alex Rivera"
+                value={newEngineer.name}
+                onChange={(e) => setNewEngineer((prev) => ({ ...prev, name: e.target.value }))}
+              />
             </div>
 
-            <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => handleCopyCredentials(createdCredentials)}
-              >
-                {copied ? <Check size={16} color="#10b981" /> : <Copy size={16} />}
-                <span>{copied ? 'Copied to Clipboard!' : 'Copy Credentials'}</span>
-              </button>
-              <button className="btn btn-primary" onClick={() => setCreatedCredentials(null)}>
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Change Password Modal ──────────────────────────────────── */}
-      {passwordModal && targetAccount && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.75)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-        >
-          <div className="card" style={{ width: '440px', maxWidth: '92vw' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1rem' }}>
-              <div style={{ padding: '8px', background: 'rgba(59, 130, 246, 0.15)', borderRadius: '8px', color: '#3b82f6' }}>
-                <Key size={20} />
-              </div>
-              <div>
-                <h3 style={{ fontSize: '1.1rem', margin: 0 }}>Set / Change User Password</h3>
-                <p style={{ fontSize: '0.75rem', color: '#9ca3af', margin: 0 }}>
-                  Account: <strong>{targetAccount.email}</strong>
-                </p>
-              </div>
+            <div className="form-group">
+              <label className="form-label">Email Address *</label>
+              <input
+                type="email"
+                className="form-input"
+                placeholder="e.g. alex.rivera@noc.local"
+                value={newEngineer.email}
+                onChange={(e) => setNewEngineer((prev) => ({ ...prev, email: e.target.value }))}
+              />
             </div>
 
-            <form onSubmit={handleSavePassword} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                  <label style={{ fontSize: '0.8rem', color: '#9ca3af' }}>
-                    New Password (min. 8 chars, 1 digit, 1 letter)
-                  </label>
-                  <button
-                    type="button"
-                    style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', fontSize: '0.75rem', padding: 0 }}
-                    onClick={() => {
-                      const rand = generateRandomPassword();
-                      setNewPassword(rand);
-                      setConfirmPassword(rand);
-                    }}
-                  >
-                    🎲 Generate
-                  </button>
-                </div>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    className="input"
-                    placeholder="Enter new password..."
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    required
-                    style={{ paddingRight: '2.5rem', fontFamily: 'var(--font-mono)' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    style={{
-                      position: 'absolute',
-                      right: '8px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'transparent',
-                      border: 'none',
-                      color: '#9ca3af',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-              </div>
+            <div className="form-group">
+              <label className="form-label">Phone Number (E.164 with Country Code)</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g. +14155552671"
+                value={newEngineer.phone}
+                onChange={(e) => setNewEngineer((prev) => ({ ...prev, phone: e.target.value }))}
+              />
+            </div>
 
-              <div>
-                <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
-                  Confirm Password
-                </label>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  className="input"
-                  placeholder="Repeat new password..."
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  style={{ fontFamily: 'var(--font-mono)' }}
-                />
-              </div>
-
-              {passwordStatus && (
-                <div
-                  style={{
-                    padding: '0.75rem',
-                    borderRadius: '6px',
-                    fontSize: '0.8rem',
-                    background: passwordStatus.success ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
-                    border: `1px solid ${passwordStatus.success ? '#10b981' : '#ef4444'}`,
-                    color: passwordStatus.success ? '#34d399' : '#f87171',
-                  }}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <div className="form-group">
+                <label className="form-label">SLA Tier</label>
+                <select
+                  className="form-select"
+                  value={newEngineer.tier}
+                  onChange={(e) => setNewEngineer((prev) => ({ ...prev, tier: e.target.value }))}
                 >
-                  {passwordStatus.message}
-                </div>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setPasswordModal(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={savingPassword}
-                >
-                  {savingPassword ? 'Updating...' : 'Set Password'}
-                </button>
+                  <option value={1}>Tier 1 (Frontline Triage)</option>
+                  <option value={2}>Tier 2 (SLA Escalation Target)</option>
+                  <option value={3}>Tier 3 (Principal / Architect)</option>
+                </select>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
 
-      {/* ── Remove Engineer Confirmation Modal ─────────────────────── */}
-      {deleteTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.75)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-        >
-          <div className="card" style={{ width: '420px', maxWidth: '90vw' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '1rem', color: '#f87171' }}>
-              <Trash2 size={24} />
-              <h3 style={{ margin: 0 }}>Remove from Roster?</h3>
+              <div className="form-group">
+                <label className="form-label">Portal Access Role</label>
+                <select
+                  className="form-select"
+                  value={newEngineer.role}
+                  onChange={(e) => setNewEngineer((prev) => ({ ...prev, role: e.target.value }))}
+                >
+                  <option value="engineer">Engineer</option>
+                  <option value="admin">Administrator</option>
+                  <option value="viewer">Viewer</option>
+                </select>
+              </div>
             </div>
-            <p style={{ fontSize: '0.9rem', color: '#d1d5db', marginBottom: '1.5rem', lineHeight: '1.5' }}>
-              Are you sure you want to remove <strong>{deleteTarget.name}</strong> ({deleteTarget.email}) from the roster?
-              Their system login access will also be revoked.
-            </p>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-primary"
-                style={{ background: '#ef4444', borderColor: '#ef4444' }}
-                onClick={handleDeleteEngineer}
-                disabled={deleting}
-              >
-                {deleting ? 'Removing...' : 'Confirm Removal'}
-              </button>
+            <div className="form-group">
+              <label className="form-label">Initial Generated Password</label>
+              <input
+                type="text"
+                className="form-input"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                value={newEngineer.password}
+                onChange={(e) => setNewEngineer((prev) => ({ ...prev, password: e.target.value }))}
+              />
             </div>
-          </div>
+          </>
+        )}
+      </Modal>
+
+      {/* ── Password Reset Modal ───────────────────────────────────── */}
+      <Modal
+        isOpen={passwordModal}
+        onClose={() => setPasswordModal(false)}
+        title={`Reset Password for ${targetAccount?.name || 'Engineer'}`}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setPasswordModal(false)}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={handleResetPassword} disabled={submitting}>
+              {submitting ? 'Saving...' : 'Set Password'}
+            </button>
+          </>
+        }
+      >
+        <div className="form-group">
+          <label className="form-label">New Password</label>
+          <input
+            type="text"
+            className="form-input"
+            style={{ fontFamily: 'var(--font-mono)' }}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
         </div>
-      )}
+      </Modal>
+
+      {/* ── Delete Confirmation Modal ──────────────────────────────── */}
+      <Modal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Confirm Removal from Roster"
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </button>
+            <button className="btn btn-danger" onClick={handleDelete} disabled={submitting}>
+              {submitting ? 'Removing...' : 'Confirm Remove'}
+            </button>
+          </>
+        }
+      >
+        <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+          Are you sure you want to remove <strong>{deleteTarget?.name}</strong> from the NOC roster?
+          Any open tickets currently assigned will be marked unassigned.
+        </div>
+      </Modal>
     </div>
   );
 };

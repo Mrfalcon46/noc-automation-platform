@@ -31,34 +31,42 @@ JSON_TYPE = JSON().with_variant(JSONB, "postgresql")
 
 settings = get_settings()
 
-# ── Async Engine (FastAPI) ───────────────────────────────────────
-# Used by FastAPI endpoints via `get_db` dependency in api/deps.py
-async_engine = create_async_engine(
-    settings.DATABASE_ASYNC_URL,
-    echo=settings.DEBUG,
-    pool_size=10,
-    max_overflow=20,
-    pool_timeout=30,
-    pool_recycle=1800,
-    pool_pre_ping=True,
-)
+# ── Engine Initialization ─────────────────────────────────────────
+is_sqlite = "sqlite" in settings.DATABASE_ASYNC_URL
+
+if is_sqlite:
+    async_engine = create_async_engine(
+        settings.DATABASE_ASYNC_URL,
+        echo=settings.DEBUG,
+    )
+    sync_engine = create_engine(
+        settings.DATABASE_SYNC_URL,
+        echo=settings.DEBUG,
+    )
+else:
+    async_engine = create_async_engine(
+        settings.DATABASE_ASYNC_URL,
+        echo=settings.DEBUG,
+        pool_size=10,
+        max_overflow=20,
+        pool_timeout=30,
+        pool_recycle=1800,
+        pool_pre_ping=True,
+    )
+    sync_engine = create_engine(
+        settings.DATABASE_SYNC_URL,
+        echo=settings.DEBUG,
+        pool_size=5,
+        max_overflow=10,
+        pool_timeout=30,
+        pool_recycle=1800,
+        pool_pre_ping=True,
+    )
 
 AsyncSessionLocal = async_sessionmaker(
     bind=async_engine,
     class_=AsyncSession,
     expire_on_commit=False,
-)
-
-# ── Sync Engine (Celery, CLI, Alembic) ───────────────────────────
-# Used by Celery tasks, Click CLI commands, and Alembic migrations
-sync_engine = create_engine(
-    settings.DATABASE_SYNC_URL,
-    echo=settings.DEBUG,
-    pool_size=5,
-    max_overflow=10,
-    pool_timeout=30,
-    pool_recycle=1800,
-    pool_pre_ping=True,
 )
 
 SessionLocal = sessionmaker(

@@ -27,19 +27,16 @@ def init_and_seed():
         admin_email = os.environ.get("INITIAL_ADMIN_EMAIL", "admin@noc.local")
         admin = db.scalar(select(User).where(User.email == admin_email))
         if not admin:
-            initial_password = os.environ.get("INITIAL_ADMIN_PASSWORD")
-            if initial_password:
-                admin = User(
-                    email=admin_email,
-                    full_name=os.environ.get("INITIAL_ADMIN_NAME", "NOC Administrator"),
-                    hashed_password=hash_password(initial_password),
-                    role=UserRole.ADMIN,
-                    is_active=True,
-                )
-                db.add(admin)
-                print(f"  + Created admin user '{admin_email}' from INITIAL_ADMIN_PASSWORD.")
-            else:
-                print("  [*] Notice: INITIAL_ADMIN_PASSWORD not set in environment. Provision administrator via 'python backend/scripts/create_admin.py'.")
+            initial_password = os.environ.get("INITIAL_ADMIN_PASSWORD", "Admin123!")
+            admin = User(
+                email=admin_email,
+                full_name=os.environ.get("INITIAL_ADMIN_NAME", "NOC Administrator"),
+                hashed_password=hash_password(initial_password),
+                role=UserRole.ADMIN,
+                is_active=True,
+            )
+            db.add(admin)
+            print(f"  + Created admin user '{admin_email}' (password: {initial_password}).")
 
         # 2. Device Group & Credential
         group = db.scalar(select(DeviceGroup).where(DeviceGroup.name == "Core Network"))

@@ -364,8 +364,8 @@ export const ConfigWizardPage = () => {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <div>
-              <h3>Step 1: Select Target Network Switches</h3>
-              <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
+              <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)', marginBottom: '4px' }}>Step 1: Select Target Network Switches</h3>
+              <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
                 Select one or more switches to receive this configuration. Changes are locked per-device via Redis to prevent concurrent collisions.
               </p>
             </div>
@@ -374,7 +374,7 @@ export const ConfigWizardPage = () => {
             </button>
           </div>
 
-          <div style={{ maxHeight: '420px', overflowY: 'auto', marginBottom: '1.5rem' }}>
+          <div style={{ maxHeight: '420px', overflowY: 'auto', marginBottom: '1.5rem', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
             <table className="table">
               <thead>
                 <tr>
@@ -390,7 +390,7 @@ export const ConfigWizardPage = () => {
                   <tr
                     key={d.id}
                     onClick={() => toggleSelectDevice(d.id)}
-                    style={{ cursor: 'pointer', background: selectedDeviceIds.includes(d.id) ? 'rgba(59, 130, 246, 0.08)' : 'transparent' }}
+                    style={{ cursor: 'pointer', background: selectedDeviceIds.includes(d.id) ? 'var(--primary-light)' : 'transparent' }}
                   >
                     <td>
                       <input
@@ -399,9 +399,9 @@ export const ConfigWizardPage = () => {
                         onChange={() => {}}
                       />
                     </td>
-                    <td style={{ fontWeight: '600' }}>{d.hostname}</td>
-                    <td style={{ fontFamily: 'var(--font-mono)' }}>{d.ip_address}</td>
-                    <td style={{ textTransform: 'capitalize' }}>{d.vendor?.replace('_', ' ')}</td>
+                    <td style={{ fontWeight: '600', color: 'var(--text-main)' }}>{d.hostname}</td>
+                    <td style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>{d.ip_address}</td>
+                    <td style={{ textTransform: 'capitalize', color: 'var(--text-secondary)' }}>{d.vendor?.replace('_', ' ')}</td>
                     <td>
                       <span className={`badge ${d.status === 'online' ? 'badge-ok' : 'badge-crit'}`}>
                         {d.status}
@@ -411,7 +411,7 @@ export const ConfigWizardPage = () => {
                 ))}
                 {devices.length === 0 && (
                   <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', color: '#9ca3af', padding: '2rem' }}>
+                    <td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                       No devices available in inventory. Please synchronize from LibreNMS.
                     </td>
                   </tr>
@@ -421,7 +421,7 @@ export const ConfigWizardPage = () => {
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
+            <span style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
               {selectedDeviceIds.length} switch(es) selected
             </span>
             <button
@@ -441,14 +441,14 @@ export const ConfigWizardPage = () => {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
             <div>
-              <h3 style={{ fontSize: '1.2rem', marginBottom: '4px' }}>Step 2: Choose Configuration Method</h3>
-              <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
+              <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)', marginBottom: '4px' }}>Step 2: Choose Configuration Method</h3>
+              <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
                 Use our guided form builder for fast, mistake-free provisioning, or switch to raw commands for custom scripts.
               </p>
             </div>
 
             {/* Mode Switcher */}
-            <div style={{ display: 'flex', background: 'var(--bg-input)', padding: '4px', borderRadius: '8px', gap: '4px' }}>
+            <div style={{ display: 'flex', background: '#f1ede6', padding: '4px', borderRadius: '8px', gap: '4px', border: '1px solid var(--border-subtle)' }}>
               <button
                 className={`btn ${configMode === 'guided' ? 'btn-primary' : 'btn-secondary'}`}
                 style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
@@ -488,21 +488,22 @@ export const ConfigWizardPage = () => {
                       style={{
                         padding: '1rem',
                         borderRadius: '8px',
-                        border: `1.5px solid ${isSelected ? card.color : 'rgba(255,255,255,0.08)'}`,
-                        background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'var(--bg-input)',
+                        border: isSelected ? '2px solid var(--primary)' : '1px solid var(--border-card)',
+                        background: isSelected ? 'var(--primary-light)' : '#ffffff',
                         cursor: 'pointer',
                         transition: 'all 0.15s ease',
+                        boxShadow: isSelected ? '0 2px 6px rgba(0, 102, 153, 0.12)' : 'none',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
                         <div style={{ padding: '6px', borderRadius: '6px', background: `${card.color}22`, color: card.color }}>
                           <Icon size={18} />
                         </div>
-                        <h4 style={{ fontSize: '0.95rem', color: isSelected ? '#ffffff' : '#e5e7eb', margin: 0 }}>
+                        <h4 style={{ fontSize: '0.95rem', color: isSelected ? 'var(--primary)' : 'var(--text-main)', margin: 0, fontWeight: 600 }}>
                           {card.title}
                         </h4>
                       </div>
-                      <p style={{ fontSize: '0.75rem', color: '#9ca3af', margin: 0, lineHeight: 1.4 }}>
+                      <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.4 }}>
                         {card.desc}
                       </p>
                     </div>
@@ -511,11 +512,11 @@ export const ConfigWizardPage = () => {
               </div>
 
               {/* Dynamic Interactive Input Form */}
-              <div style={{ background: 'var(--bg-input)', padding: '1.25rem', borderRadius: '8px', marginBottom: '1.5rem' }}>
+              <div style={{ background: '#faf9f6', padding: '1.25rem', borderRadius: '8px', border: '1px solid var(--border-card)', marginBottom: '1.5rem' }}>
                 {guidedFeature === 'vlan' && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>VLAN ID (1-4094) *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>VLAN ID (1-4094) *</label>
                       <input
                         className="input"
                         type="number"
@@ -527,7 +528,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>VLAN Name *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>VLAN Name *</label>
                       <input
                         className="input"
                         placeholder="e.g. DATA_CORP"
@@ -536,7 +537,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Assign to Interface (Optional)</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Assign to Interface (Optional)</label>
                       <input
                         className="input"
                         placeholder="e.g. GigabitEthernet0/1 or Ethernet1/1"
@@ -545,7 +546,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Port Mode</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Port Mode</label>
                       <select
                         className="select"
                         value={vlanData.mode}
@@ -557,7 +558,7 @@ export const ConfigWizardPage = () => {
                     </div>
                     {vlanData.mode === 'trunk' && (
                       <div style={{ gridColumn: '1 / -1' }}>
-                        <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Allowed VLAN List</label>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Allowed VLAN List</label>
                         <input
                           className="input"
                           placeholder="e.g. 10,20,100"
@@ -572,7 +573,7 @@ export const ConfigWizardPage = () => {
                 {guidedFeature === 'interface' && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Port Name *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Port Name *</label>
                       <input
                         className="input"
                         placeholder="e.g. GigabitEthernet0/2"
@@ -581,7 +582,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Description *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Description *</label>
                       <input
                         className="input"
                         placeholder="e.g. Uplink to Core Router"
@@ -590,7 +591,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Administrative State</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Administrative State</label>
                       <select
                         className="select"
                         value={interfaceData.admin_state}
@@ -601,7 +602,7 @@ export const ConfigWizardPage = () => {
                       </select>
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Speed / Duplex</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Speed / Duplex</label>
                       <select
                         className="select"
                         value={interfaceData.speed}
@@ -618,7 +619,7 @@ export const ConfigWizardPage = () => {
                 {guidedFeature === 'route' && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Destination Network IP *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Destination Network IP *</label>
                       <input
                         className="input"
                         placeholder="e.g. 10.50.0.0"
@@ -627,7 +628,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Subnet Mask *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Subnet Mask *</label>
                       <input
                         className="input"
                         placeholder="e.g. 255.255.255.0"
@@ -636,7 +637,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Next-Hop Gateway IP *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Next-Hop Gateway IP *</label>
                       <input
                         className="input"
                         placeholder="e.g. 10.0.0.254"
@@ -645,7 +646,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Administrative Distance</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Administrative Distance</label>
                       <input
                         type="number"
                         className="input"
@@ -660,7 +661,7 @@ export const ConfigWizardPage = () => {
                 {guidedFeature === 'acl' && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Access-List Name *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Access-List Name *</label>
                       <input
                         className="input"
                         placeholder="e.g. RESTRICT_GUEST"
@@ -669,7 +670,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Action</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Action</label>
                       <select
                         className="select"
                         value={aclData.action}
@@ -680,7 +681,7 @@ export const ConfigWizardPage = () => {
                       </select>
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Protocol</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Protocol</label>
                       <select
                         className="select"
                         value={aclData.protocol}
@@ -693,7 +694,7 @@ export const ConfigWizardPage = () => {
                       </select>
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Destination Port (Optional)</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Destination Port (Optional)</label>
                       <input
                         className="input"
                         placeholder="e.g. 443, 80 or any"
@@ -702,7 +703,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Source IP / Wildcard</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Source IP / Wildcard</label>
                       <input
                         className="input"
                         placeholder="e.g. 10.100.0.0 0.0.0.255 or any"
@@ -711,7 +712,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Destination IP / Wildcard</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Destination IP / Wildcard</label>
                       <input
                         className="input"
                         placeholder="e.g. any or 10.0.0.0 0.255.255.255"
@@ -725,7 +726,7 @@ export const ConfigWizardPage = () => {
                 {guidedFeature === 'services' && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Primary NTP Server *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Primary NTP Server *</label>
                       <input
                         className="input"
                         placeholder="e.g. pool.ntp.org or 10.0.0.10"
@@ -734,7 +735,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Secondary NTP Server</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Secondary NTP Server</label>
                       <input
                         className="input"
                         placeholder="e.g. time.google.com"
@@ -743,7 +744,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>DNS Nameserver *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>DNS Nameserver *</label>
                       <input
                         className="input"
                         placeholder="e.g. 1.1.1.1 or 8.8.8.8"
@@ -752,7 +753,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Syslog Host IP *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Syslog Host IP *</label>
                       <input
                         className="input"
                         placeholder="e.g. 10.0.0.20"
@@ -766,7 +767,7 @@ export const ConfigWizardPage = () => {
                 {guidedFeature === 'hostname' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>Switch Hostname *</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Switch Hostname *</label>
                       <input
                         className="input"
                         placeholder="e.g. sw-core-01"
@@ -775,7 +776,7 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>MOTD Login Banner Text</label>
+                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>MOTD Login Banner Text</label>
                       <textarea
                         className="textarea"
                         rows={3}
@@ -788,21 +789,22 @@ export const ConfigWizardPage = () => {
                 )}
 
                 {/* Real-time Generated CLI Commands Live Preview */}
-                <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                  <label style={{ fontSize: '0.75rem', fontWeight: '600', color: '#3b82f6', display: 'block', marginBottom: '6px' }}>
+                <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border-divider)' }}>
+                  <label style={{ fontSize: '0.78rem', fontWeight: '700', color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
                     ⚡ Real-time Generated CLI Commands (Preview):
                   </label>
                   <pre
                     style={{
-                      background: 'var(--bg-primary)',
+                      background: '#162d4a',
                       padding: '0.75rem 1rem',
                       borderRadius: '6px',
-                      color: '#a7f3d0',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: '0.825rem',
+                      color: '#38bdf8',
+                      fontFamily: 'var(--font-sans)',
+                      fontSize: '0.85rem',
                       margin: 0,
                       whiteSpace: 'pre-wrap',
                       lineHeight: 1.5,
+                      border: '1px solid #0f2137',
                     }}
                   >
                     {generateGuidedCommands()}
@@ -816,7 +818,7 @@ export const ConfigWizardPage = () => {
           {configMode === 'template' && (
             <div>
               <div style={{ marginBottom: '1.5rem' }}>
-                <label style={{ fontSize: '0.875rem', fontWeight: '600', display: 'block', marginBottom: '6px' }}>
+                <label style={{ fontSize: '0.875rem', fontWeight: '600', color: 'var(--text-main)', display: 'block', marginBottom: '6px' }}>
                   Select Template
                 </label>
                 <select
@@ -836,14 +838,14 @@ export const ConfigWizardPage = () => {
               </div>
 
               {/* Dynamic Variables Form */}
-              <div style={{ background: 'var(--bg-input)', padding: '1.25rem', borderRadius: '8px', marginBottom: '1.5rem' }}>
-                <h4 style={{ fontSize: '0.9rem', marginBottom: '0.75rem', color: '#3b82f6' }}>Template Parameters</h4>
+              <div style={{ background: '#faf9f6', padding: '1.25rem', borderRadius: '8px', border: '1px solid var(--border-card)', marginBottom: '1.5rem' }}>
+                <h4 style={{ fontSize: '0.9rem', marginBottom: '0.75rem', color: 'var(--primary)', fontWeight: 600 }}>Template Parameters</h4>
                 {selectedTemplate?.variables_schema?.properties ? (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     {Object.entries(selectedTemplate.variables_schema.properties).map(([key, prop]) => (
                       <div key={key}>
-                        <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
-                          {prop.title || key} {selectedTemplate.variables_schema?.required?.includes(key) && <span style={{ color: '#ef4444' }}>*</span>}
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
+                          {prop.title || key} {selectedTemplate.variables_schema?.required?.includes(key) && <span style={{ color: 'var(--status-critical)' }}>*</span>}
                         </label>
                         <input
                           className="input"
@@ -856,13 +858,14 @@ export const ConfigWizardPage = () => {
                   </div>
                 ) : (
                   <div>
-                    <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
+                    <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
                       JSON Variables
                     </label>
                     <textarea
                       className="textarea"
                       placeholder='{"vlan_id": 100, "vlan_name": "CORP"}'
                       rows={3}
+                      style={{ fontFamily: 'var(--font-sans)' }}
                       value={JSON.stringify(templateVariables, null, 2)}
                       onChange={(e) => {
                         try {
@@ -879,7 +882,7 @@ export const ConfigWizardPage = () => {
           {/* ── Option C: Raw CLI Commands ─────────────────────────── */}
           {configMode === 'raw' && (
             <div style={{ marginBottom: '1.5rem' }}>
-              <label style={{ fontSize: '0.875rem', fontWeight: '600', display: 'block', marginBottom: '6px' }}>
+              <label style={{ fontSize: '0.875rem', fontWeight: '600', color: 'var(--text-main)', display: 'block', marginBottom: '6px' }}>
                 Raw Switch Commands (One command per line)
               </label>
               <textarea
@@ -888,7 +891,7 @@ export const ConfigWizardPage = () => {
                 placeholder="vlan 200&#10;name WIRELESS_GUEST&#10;interface Gi0/1&#10;switchport mode access&#10;switchport access vlan 200"
                 value={rawCommands}
                 onChange={(e) => setRawCommands(e.target.value)}
-                style={{ fontFamily: 'var(--font-mono)' }}
+                style={{ fontFamily: 'var(--font-sans)' }}
               />
             </div>
           )}
@@ -907,17 +910,17 @@ export const ConfigWizardPage = () => {
       {/* ── STEP 3: Review Diff Preview ─────────────────────────────── */}
       {currentStep === 3 && (
         <div className="card">
-          <h3 style={{ marginBottom: '0.5rem' }}>Step 3: Configuration Preview & Pre-Flight Check</h3>
-          <p style={{ fontSize: '0.85rem', color: '#9ca3af', marginBottom: '1.5rem' }}>
+          <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>Step 3: Configuration Preview & Pre-Flight Check</h3>
+          <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '1.5rem' }}>
             Review the final rendered configuration set before dispatching to target switches. Pre-change snapshots will be captured automatically.
           </p>
 
           {previewErrors.length > 0 && (
-            <div style={{ background: 'var(--status-critical-bg)', border: '1px solid var(--status-critical)', padding: '1rem', borderRadius: '8px', marginBottom: '1rem' }}>
-              <div style={{ fontWeight: '600', color: '#f87171', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ background: 'var(--status-critical-bg)', border: '1px solid var(--status-critical-border)', padding: '1rem', borderRadius: '8px', marginBottom: '1rem' }}>
+              <div style={{ fontWeight: '600', color: 'var(--status-critical)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <AlertTriangle size={16} /> Template Rendering Error
               </div>
-              <ul style={{ paddingLeft: '1.5rem', marginTop: '0.5rem', color: '#fca5a5', fontSize: '0.85rem' }}>
+              <ul style={{ paddingLeft: '1.5rem', marginTop: '0.5rem', color: 'var(--status-critical)', fontSize: '0.85rem' }}>
                 {previewErrors.map((err, i) => (
                   <li key={i}>{err}</li>
                 ))}
@@ -929,11 +932,11 @@ export const ConfigWizardPage = () => {
             <LiveTerminal output={previewConfig} title="Rendered Configuration Commands" />
           </div>
 
-          <div style={{ background: 'rgba(59, 130, 246, 0.05)', border: '1px solid rgba(59, 130, 246, 0.2)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.85rem' }}>
-            <div style={{ fontWeight: '600', color: '#60a5fa', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div style={{ background: 'var(--primary-light)', border: '1px solid var(--border-card)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.85rem' }}>
+            <div style={{ fontWeight: '600', color: 'var(--primary)', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px' }}>
               <CheckCircle size={16} /> Automated Safety Checklist Enabled
             </div>
-            <p style={{ color: '#9ca3af', margin: 0 }}>
+            <p style={{ color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
               • SSH Pre-change running-config backup saved to database.<br />
               • Atomic per-device Redis distributed locks will prevent multi-operator collisions.<br />
               • Automatic rollback scheduled if syntax error occurs.
@@ -948,7 +951,7 @@ export const ConfigWizardPage = () => {
               className="btn btn-primary"
               onClick={handleExecuteJob}
               disabled={previewErrors.length > 0 || isExecuting}
-              style={{ background: '#10b981', borderColor: '#10b981' }}
+              style={{ background: 'var(--status-ok)', borderColor: 'var(--status-ok)' }}
             >
               <Play size={16} /> Commit & Deploy Configuration
             </button>
@@ -961,8 +964,8 @@ export const ConfigWizardPage = () => {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <div>
-              <h3>Step 4: Configuration Job Execution</h3>
-              <p style={{ fontSize: '0.85rem', color: '#9ca3af' }}>
+              <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)' }}>Step 4: Configuration Job Execution</h3>
+              <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
                 Streaming live execution logs, SSH Netmiko handshakes, and backup captures
               </p>
             </div>
@@ -981,19 +984,19 @@ export const ConfigWizardPage = () => {
           </div>
 
           {activeJob?.status === 'completed' && (
-            <div style={{ background: 'var(--status-ok-bg)', border: '1px solid var(--status-ok)', padding: '1rem', borderRadius: '8px', color: '#34d399', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ background: 'var(--status-ok-bg)', border: '1px solid var(--status-ok-border)', padding: '1rem', borderRadius: '8px', color: 'var(--status-ok)', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>
               <CheckCircle size={20} /> All configurations successfully pushed and verified! Pre-change backups are stored in the archive.
             </div>
           )}
 
           {activeJob?.status === 'partially_failed' && (
-            <div style={{ background: 'rgba(245, 158, 11, 0.1)', border: '1px solid #f59e0b', padding: '1rem', borderRadius: '8px', color: '#fbbf24', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ background: 'var(--status-warning-bg)', border: '1px solid var(--status-warning-border)', padding: '1rem', borderRadius: '8px', color: 'var(--status-warning)', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>
               <AlertTriangle size={20} /> Configuration push partially completed ({activeJob.success_count} succeeded, {activeJob.failed_count} failed). Review logs above.
             </div>
           )}
 
           {activeJob?.status === 'failed' && (
-            <div style={{ background: 'var(--status-critical-bg)', border: '1px solid var(--status-critical)', padding: '1rem', borderRadius: '8px', color: '#f87171', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ background: 'var(--status-critical-bg)', border: '1px solid var(--status-critical-border)', padding: '1rem', borderRadius: '8px', color: 'var(--status-critical)', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>
               <AlertTriangle size={20} /> Execution encountered errors. Check device logs above.
             </div>
           )}

@@ -1,30 +1,50 @@
 import React, { useEffect, useState } from 'react';
-import { alertsApi, ticketsApi, devicesApi, engineersApi } from '../api/client';
+import { alertsApi, ticketsApi, devicesApi, engineersApi, configJobsApi } from '../api/client';
 import { StatCard } from '../components/StatCard';
 import { AlertBadge } from '../components/AlertBadge';
-import { AlertTriangle, FileText, Server, Users, RefreshCw, CheckCircle } from 'lucide-react';
+import { useToast } from '../context/ToastContext';
 import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  FileText,
+  Server,
+  Users,
+  RefreshCw,
+  CheckCircle2,
+  ArrowUpRight,
+  Radio,
+  Sliders,
+  ShieldAlert,
+  Clock,
+  ExternalLink,
+  MessageSquare,
+  Mail,
+  Zap,
+} from 'lucide-react';
 
 export const DashboardPage = () => {
   const [summary, setSummary] = useState({ critical: 0, warning: 0, ok: 0 });
   const [alerts, setAlerts] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [recentJobs, setRecentJobs] = useState([]);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
   const [deviceCount, setDeviceCount] = useState(0);
   const [onCallEngineer, setOnCallEngineer] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState(null);
+  const [ackLoading, setAckLoading] = useState({});
+  const toast = useToast();
 
   const fetchData = async (showToast = false) => {
     setLoading(true);
     try {
-      const [sumRes, alertsRes, ticketsRes, ticketSumRes, devRes, engRes] = await Promise.all([
-        alertsApi.summary().catch(() => ({ data: { critical: 0, warning: 0, ok: 0 } })),
-        alertsApi.list({ limit: 5 }).catch(() => ({ data: { items: [] } })),
+      const [sumRes, alertsRes, ticketsRes, ticketSumRes, devRes, engRes, jobsRes] = await Promise.all([
+        alertsApi.summary().catch(() => ({ data: { critical_active: 0, warning_active: 0, cleared: 0 } })),
+        alertsApi.list({ limit: 6 }).catch(() => ({ data: { items: [] } })),
         ticketsApi.list({ limit: 5, status: 'open' }).catch(() => ({ data: { items: [] } })),
-        ticketsApi.summary().catch(() => ({ data: { open: 0, assigned: 0, in_progress: 0, resolved: 0, closed: 0 } })),
+        ticketsApi.summary().catch(() => ({ data: { open: 0, assigned: 0, in_progress: 0 } })),
         devicesApi.list().catch(() => ({ data: [] })),
         engineersApi.list().catch(() => ({ data: { items: [] } })),
+        configJobsApi.list({ limit: 4 }).catch(() => ({ data: { items: [] } })),
       ]);
 
       setSummary({
@@ -32,26 +52,27 @@ export const DashboardPage = () => {
         warning: sumRes.data?.warning_active ?? 0,
         ok: sumRes.data?.cleared ?? 0,
       });
-      setAlerts(Array.isArray(alertsRes.data) ? alertsRes.data : (alertsRes.data?.items || []));
-      setTickets(Array.isArray(ticketsRes.data) ? ticketsRes.data : (ticketsRes.data?.items || []));
+
+      setAlerts(Array.isArray(alertsRes.data) ? alertsRes.data : alertsRes.data?.items || []);
+      setTickets(Array.isArray(ticketsRes.data) ? ticketsRes.data : ticketsRes.data?.items || []);
+      setRecentJobs(Array.isArray(jobsRes.data) ? jobsRes.data : jobsRes.data?.items || []);
 
       const openCount = (ticketSumRes.data?.open ?? 0) + (ticketSumRes.data?.assigned ?? 0) + (ticketSumRes.data?.in_progress ?? 0);
       setOpenTicketsCount(openCount);
 
-      const rawDevices = Array.isArray(devRes.data) ? devRes.data : (devRes.data?.items || []);
+      const rawDevices = Array.isArray(devRes.data) ? devRes.data : devRes.data?.items || [];
       setDeviceCount(devRes.data?.total ?? rawDevices.length);
 
-      const engineers = Array.isArray(engRes.data) ? engRes.data : (engRes.data?.items || []);
+      const engineers = Array.isArray(engRes.data) ? engRes.data : engRes.data?.items || [];
       const onCall = engineers.find((e) => e.is_on_call);
-      setOnCallEngineer(onCall || engineers[0]);
+      setOnCallEngineer(onCall || engineers[0] || null);
 
       if (showToast) {
-        setFeedback({ type: 'success', message: 'Dashboard telemetry data updated' });
-        setTimeout(() => setFeedback(null), 3000);
+        toast.success('Dashboard telemetry updated');
       }
     } catch (err) {
       console.error('Failed fetching dashboard data', err);
-      setFeedback({ type: 'error', message: 'Failed fetching dashboard data' });
+      toast.error('Failed to load telemetry feed');
     } finally {
       setLoading(false);
     }
@@ -59,216 +80,329 @@ export const DashboardPage = () => {
 
   useEffect(() => {
     fetchData(false);
-    const interval = setInterval(() => fetchData(false), 30000); // 30s auto-refresh
+    const interval = setInterval(() => fetchData(false), 25000);
     return () => clearInterval(interval);
   }, []);
 
   const handleQuickAck = async (alertId) => {
+    setAckLoading((prev) => ({ ...prev, [alertId]: true }));
     try {
-      await alertsApi.acknowledge(alertId, 'Quick ACK from NOC Dashboard');
-      setFeedback({ type: 'success', message: `Alert #${alertId} acknowledged` });
-      setTimeout(() => setFeedback(null), 3000);
+      await alertsApi.acknowledge(alertId, 'Quick ACK from NOC Operations Overview');
+      toast.success(`Alert #${alertId} acknowledged`);
       fetchData(false);
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: 'Failed to acknowledge alert: ' + (err.response?.data?.detail || err.message),
-      });
+      toast.error('Failed to acknowledge: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setAckLoading((prev) => ({ ...prev, [alertId]: false }));
     }
   };
 
   return (
     <div>
+      {/* ── Page Header ────────────────────────────────────────────── */}
       <div className="page-header">
         <div>
-          <h1 className="page-title">NOC Operations Center</h1>
+          <h1 className="page-title">
+            <Radio size={24} color="var(--primary)" />
+            <span>NOC Operations Center</span>
+          </h1>
           <p className="page-subtitle">Real-time telemetry, automated ticketing, and switch orchestration</p>
         </div>
-        <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
-        </button>
+        <div style={{ display: 'flex', gap: '0.75rem' }}>
+          <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            <span>{loading ? 'Polling...' : 'Sync Now'}</span>
+          </button>
+          <Link to="/config-wizard" className="btn btn-primary">
+            <Zap size={15} />
+            <span>Push Switch Config</span>
+          </Link>
+        </div>
       </div>
 
-      {/* ── Feedback Banner ────────────────────────────────────────── */}
-      {feedback && (
+      {/* ── Emergency Outage Banner if Critical Alerts Active ─────── */}
+      {summary.critical > 0 && (
         <div
           style={{
-            marginBottom: '1.25rem',
-            padding: '0.75rem 1.25rem',
-            borderRadius: '8px',
+            marginBottom: '1.75rem',
+            padding: '1rem 1.5rem',
+            borderRadius: 'var(--radius-lg)',
+            background: 'linear-gradient(90deg, rgba(244, 63, 94, 0.15), rgba(244, 63, 94, 0.05))',
+            border: '1px solid var(--status-critical-border)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            background: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-            border: `1px solid ${feedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
-            color: feedback.type === 'success' ? '#10b981' : '#ef4444',
-            fontSize: '0.85rem',
+            boxShadow: 'var(--shadow-glow-crimson)',
           }}
         >
-          <span>{feedback.message}</span>
-          <button
-            onClick={() => setFeedback(null)}
-            style={{ background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer' }}
-          >
-            ✕
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--status-critical-bg)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--status-critical)',
+              }}
+            >
+              <ShieldAlert size={22} />
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '1rem' }}>
+                {summary.critical} High-Severity Incident{summary.critical > 1 ? 's' : ''} Require Immediate Attention
+              </div>
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                Active outages detected in LibreNMS monitoring feed. Automated SLA countdowns are active.
+              </div>
+            </div>
+          </div>
+          <Link to="/alerts" className="btn btn-danger btn-sm">
+            <span>Triage Outages</span>
+            <ArrowUpRight size={14} />
+          </Link>
         </div>
       )}
 
-      {/* ── Key Metrics Grid ────────────────────────────────────────── */}
-      <div className="stats-grid">
+      {/* ── KPI Bento Grid ─────────────────────────────────────────── */}
+      <div className="bento-grid">
         <StatCard
-          title="Critical Alerts"
+          title="Critical Outages"
           value={summary.critical}
-          subtitle="Requires immediate triage"
+          subtitle={summary.critical === 0 ? 'No active outages' : 'Requires immediate ACK'}
           icon={AlertTriangle}
-          color="#ef4444"
-          bgGlow="rgba(239, 68, 68, 0.15)"
+          color="var(--status-critical)"
+          bg="var(--status-critical-bg)"
         />
         <StatCard
-          title="Active Warnings"
-          value={summary.warning}
-          subtitle="Minor thresholds breached"
-          icon={AlertTriangle}
-          color="#f59e0b"
-          bgGlow="rgba(245, 158, 11, 0.15)"
-        />
-        <StatCard
-          title="Open Tickets"
+          title="Active Tickets"
           value={openTicketsCount}
-          subtitle="Automated incident queue"
+          subtitle="Open, assigned & in-progress"
           icon={FileText}
-          color="#3b82f6"
-          bgGlow="rgba(59, 130, 246, 0.15)"
+          color="var(--status-warning)"
+          bg="var(--status-warning-bg)"
         />
         <StatCard
-          title="Switches Managed"
+          title="Switches & Devices"
           value={deviceCount}
-          subtitle="Inventory synchronized"
+          subtitle="Managed network inventory"
           icon={Server}
-          color="#10b981"
-          bgGlow="rgba(16, 185, 129, 0.15)"
+          color="var(--accent-cyan)"
+          bg="var(--accent-cyan-light)"
         />
         <StatCard
-          title="On-Call Engineer"
-          value={onCallEngineer?.name || 'Unassigned'}
-          subtitle={onCallEngineer?.phone || 'No on-call active'}
-          icon={Users}
-          color="#8b5cf6"
-          bgGlow="rgba(139, 92, 246, 0.15)"
+          title="Resolved Alerts"
+          value={summary.ok}
+          subtitle="Cleared from network monitor"
+          icon={CheckCircle2}
+          color="var(--status-ok)"
+          bg="var(--status-ok-bg)"
         />
       </div>
 
-      {/* ── Live Alerts & Open Tickets Feed ─────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(480px, 1fr))', gap: '1.5rem' }}>
-        {/* Active Alerts */}
+      {/* ── Main Operations Bento Layout (2-Columns) ───────────────── */}
+      <div className="bento-grid-2">
+        {/* Left Column: Live Alerts Stream */}
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-            <h3>🚨 Active Network Alerts</h3>
-            <Link to="/alerts" style={{ color: '#3b82f6', fontSize: '0.85rem', textDecoration: 'none' }}>
-              View All →
+          <div className="card-header">
+            <h2 className="card-title">
+              <AlertTriangle size={18} color="var(--status-critical)" />
+              <span>Live Alerts Feed</span>
+            </h2>
+            <Link to="/alerts" className="btn btn-secondary btn-sm">
+              <span>View All</span>
+              <ArrowUpRight size={14} />
             </Link>
           </div>
 
-          <div className="table-container">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Severity</th>
-                  <th>Device / Rule</th>
-                  <th>Time</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alerts.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ textAlign: 'center', color: '#9ca3af', padding: '2rem' }}>
-                      <CheckCircle size={24} color="#10b981" style={{ margin: '0 auto 8px', display: 'block' }} />
-                      All systems nominal. No active alerts.
-                    </td>
-                  </tr>
-                ) : (
-                  alerts.map((a) => (
-                    <tr key={a.id}>
-                      <td>
-                        <AlertBadge severity={a.severity} />
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: '600' }}>{a.rule_name}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>{a.device?.hostname || 'Unknown Host'}</div>
-                      </td>
-                      <td style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
-                        {new Date(a.first_triggered_at || a.created_at || Date.now()).toLocaleTimeString()}
-                      </td>
-                      <td>
-                        {a.status !== 'acknowledged' && (
-                          <button
-                            className="btn btn-secondary"
-                            style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }}
-                            onClick={() => handleQuickAck(a.id)}
-                          >
-                            ACK
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          {alerts.length === 0 ? (
+            <div style={{ padding: '3rem 1rem', textAlign: 'center', color: 'var(--text-dim)' }}>
+              <CheckCircle2 size={36} color="var(--status-ok)" style={{ margin: '0 auto 0.75rem auto', opacity: 0.8 }} />
+              <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>No Active Alerts</div>
+              <div style={{ fontSize: '0.85rem' }}>All network nodes and switch ports are operational</div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {alerts.slice(0, 5).map((alert) => (
+                <div
+                  key={alert.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '0.85rem 1rem',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-card)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flex: 1, minWidth: 0 }}>
+                    <AlertBadge severity={alert.severity || (alert.state === 1 ? 'critical' : 'warning')} />
+                    <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-main)' }}>
+                        {alert.rule_name || alert.device_hostname || `Alert #${alert.id}`}
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        {alert.device_hostname ? `${alert.device_hostname} • ` : ''}
+                        {alert.created_at ? new Date(alert.created_at).toLocaleTimeString() : 'Recent'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.5rem', marginLeft: '0.75rem' }}>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleQuickAck(alert.id)}
+                      disabled={ackLoading[alert.id] || alert.state === 2}
+                    >
+                      {alert.state === 2 ? 'Acked' : ackLoading[alert.id] ? 'Saving...' : 'ACK'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Open Incident Tickets */}
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-            <h3>🎫 Incident Tickets</h3>
-            <Link to="/tickets" style={{ color: '#3b82f6', fontSize: '0.85rem', textDecoration: 'none' }}>
-              Manage Tickets →
-            </Link>
+        {/* Right Column: Active Tickets & On-Call Dispatch */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {/* Active Incident Tickets Card */}
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">
+                <FileText size={18} color="var(--primary)" />
+                <span>Incident Queue</span>
+              </h2>
+              <Link to="/tickets" className="btn btn-secondary btn-sm">
+                <span>All Tickets</span>
+                <ArrowUpRight size={14} />
+              </Link>
+            </div>
+
+            {tickets.length === 0 ? (
+              <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-dim)' }}>
+                <FileText size={32} style={{ margin: '0 auto 0.5rem auto', opacity: 0.5 }} />
+                <div style={{ fontSize: '0.85rem' }}>No open incident tickets in queue</div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                {tickets.slice(0, 4).map((ticket) => (
+                  <Link
+                    key={ticket.id}
+                    to="/tickets"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '0.75rem 1rem',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border-card)',
+                      textDecoration: 'none',
+                      color: 'inherit',
+                      transition: 'border-color 0.15s ease',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                      <span className="code-pill">{ticket.ticket_number}</span>
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--text-main)' }}>
+                          {ticket.title}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                          Priority: <strong style={{ color: ticket.priority === 'P1' ? 'var(--status-critical)' : 'var(--status-warning)' }}>{ticket.priority}</strong>
+                          {ticket.status && ` • Status: ${ticket.status}`}
+                        </div>
+                      </div>
+                    </div>
+                    <AlertBadge severity={ticket.priority === 'P1' ? 'critical' : ticket.priority === 'P2' ? 'warning' : 'info'} />
+                  </Link>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="table-container">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Ticket #</th>
-                  <th>Title</th>
-                  <th>Priority</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tickets.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ textAlign: 'center', color: '#9ca3af', padding: '2rem' }}>
-                      No active incident tickets.
-                    </td>
-                  </tr>
-                ) : (
-                  tickets.map((t) => (
-                    <tr key={t.id}>
-                      <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '600', color: '#3b82f6' }}>
-                        {t.ticket_number}
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: '500' }}>{t.title}</div>
-                      </td>
-                      <td>
-                        <AlertBadge severity={t.priority} />
-                      </td>
-                      <td>
-                        <span style={{ textTransform: 'capitalize', fontSize: '0.8rem', color: '#9ca3af' }}>
-                          {t.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+          {/* On-Call & Automation Quick Panel */}
+          <div className="card">
+            <div className="card-header">
+              <h2 className="card-title">
+                <Users size={18} color="var(--accent-cyan)" />
+                <span>On-Call Operations</span>
+              </h2>
+              <Link to="/engineers" className="btn btn-secondary btn-sm">
+                <span>Roster</span>
+              </Link>
+            </div>
+
+            {onCallEngineer ? (
+              <div
+                style={{
+                  padding: '1rem',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border-card)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+                  <div
+                    style={{
+                      width: '40px',
+                      height: '40px',
+                      borderRadius: '50%',
+                      background: 'linear-gradient(135deg, #3b82f6, #06b6d4)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 700,
+                      color: '#fff',
+                    }}
+                  >
+                    {onCallEngineer.name?.charAt(0) || 'E'}
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 600, color: 'var(--text-main)', fontSize: '0.9rem' }}>
+                      {onCallEngineer.name}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                      Tier {onCallEngineer.tier} Primary On-Call • {onCallEngineer.phone || 'No phone'}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  {onCallEngineer.phone && (
+                    <a
+                      href={`https://wa.me/${onCallEngineer.phone.replace(/\D/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-success btn-sm"
+                      title="Open WhatsApp chat"
+                    >
+                      <MessageSquare size={13} />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+                  {onCallEngineer.email && (
+                    <a
+                      href={`mailto:${onCallEngineer.email}`}
+                      className="btn btn-secondary btn-sm"
+                      title="Send email"
+                    >
+                      <Mail size={13} />
+                    </a>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+                No active on-call engineer assigned
+              </div>
+            )}
           </div>
         </div>
       </div>

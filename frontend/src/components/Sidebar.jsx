@@ -1,90 +1,142 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
-  Activity,
+  LayoutDashboard,
   AlertTriangle,
-  FileText,
+  Ticket,
   Server,
   Terminal,
   Users,
-  Settings,
-  LogOut,
-  Shield,
   Radio,
+  Settings,
+  Shield,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { alertsApi, ticketsApi } from '../api/client';
 
-export const Sidebar = () => {
-  const { user, logout } = useAuth();
+export const Sidebar = ({ isCollapsed = false, onToggleCollapse }) => {
+  const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
+  const [criticalCount, setCriticalCount] = useState(0);
+  const [openTicketCount, setOpenTicketCount] = useState(0);
 
-  const navItems = [
-    { to: '/', label: 'Overview', icon: Activity },
-    { to: '/alerts', label: 'Alerts Feed', icon: AlertTriangle },
-    { to: '/tickets', label: 'Incident Tickets', icon: FileText },
-    { to: '/devices', label: 'Switch Inventory', icon: Server },
-    { to: '/config-wizard', label: 'Config Wizard', icon: Terminal },
-    { to: '/engineers', label: 'Engineer Roster', icon: Users, adminOnly: true },
-    { to: '/librenms', label: 'LibreNMS NMS', icon: Radio, adminOnly: true },
-    { to: '/settings', label: 'WhatsApp & Settings', icon: Settings, adminOnly: true },
+  useEffect(() => {
+    const fetchCounters = async () => {
+      try {
+        const [sumRes, ticketRes] = await Promise.all([
+          alertsApi.summary().catch(() => ({ data: { critical_active: 0 } })),
+          ticketsApi.summary().catch(() => ({ data: { open: 0, assigned: 0 } })),
+        ]);
+        setCriticalCount(sumRes.data?.critical_active || 0);
+        const openTotal = (ticketRes.data?.open || 0) + (ticketRes.data?.assigned || 0);
+        setOpenTicketCount(openTotal);
+      } catch (e) {
+        console.debug('Failed to fetch sidebar counters', e);
+      }
+    };
+
+    fetchCounters();
+    const interval = setInterval(fetchCounters, 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const sections = [
+    {
+      title: 'Operations',
+      items: [
+        { to: '/', label: 'Overview', icon: LayoutDashboard },
+        { to: '/alerts', label: 'Network Alerts', icon: AlertTriangle, count: criticalCount, isCritical: criticalCount > 0 },
+        { to: '/tickets', label: 'Incident Tickets', icon: Ticket, count: openTicketCount },
+      ],
+    },
+    {
+      title: 'Automation & Config',
+      items: [
+        { to: '/config-wizard', label: 'Config Studio', icon: Terminal },
+        { to: '/devices', label: 'Device Inventory', icon: Server },
+      ],
+    },
+    {
+      title: 'Administration',
+      adminOnly: true,
+      items: [
+        { to: '/engineers', label: 'Engineer Roster', icon: Users },
+        { to: '/librenms', label: 'LibreNMS Sync', icon: Radio },
+        { to: '/settings', label: 'System & Secrets', icon: Settings },
+      ],
+    },
   ];
 
-  const visibleNavItems = navItems.filter((item) => !item.adminOnly || isAdmin);
-
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${isCollapsed ? 'collapsed' : ''}`}>
       <div className="sidebar-brand">
-        <div className="sidebar-logo">
-          <Shield size={20} />
-        </div>
-        <div>
-          <div className="sidebar-title">NOC Core</div>
-          <div style={{ fontSize: '0.725rem', color: '#10b981', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span className="pulse-dot"></span> System Online
-          </div>
-        </div>
+        {!isCollapsed ? (
+          <>
+            <div className="sidebar-brand-content">
+              <div className="sidebar-logo-icon" title="NOC Automation Platform">
+                <Shield size={18} />
+              </div>
+              <div className="sidebar-brand-text">
+                <span className="sidebar-title">NOC PLATFORM</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="sidebar-collapse-btn"
+              title="Collapse Sidebar"
+              aria-label="Collapse Sidebar"
+            >
+              <PanelLeftClose size={18} />
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className="sidebar-collapse-btn collapsed-toggle"
+            title="Expand Sidebar"
+            aria-label="Expand Sidebar"
+          >
+            <PanelLeftOpen size={18} />
+          </button>
+        )}
       </div>
 
       <nav className="sidebar-nav">
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
+        {sections.map((sec, idx) => {
+          if (sec.adminOnly && !isAdmin) return null;
           return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-            >
-              <Icon size={18} />
-              <span>{item.label}</span>
-            </NavLink>
+            <div key={idx} className="sidebar-section">
+              {!isCollapsed && <div className="sidebar-section-title">{sec.title}</div>}
+              {isCollapsed && <div className="sidebar-section-divider" />}
+              {sec.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    title={isCollapsed ? item.label : undefined}
+                    className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''} ${isCollapsed ? 'collapsed' : ''}`}
+                  >
+                    <div className="sidebar-link-left">
+                      <Icon size={18} className="sidebar-link-icon" />
+                      {!isCollapsed && <span className="sidebar-link-label">{item.label}</span>}
+                    </div>
+                    {item.count !== undefined && item.count > 0 && (
+                      <span className={`sidebar-counter ${item.isCritical ? 'critical' : 'neutral'} ${isCollapsed ? 'collapsed-counter' : ''}`}>
+                        {item.count}
+                      </span>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
           );
         })}
       </nav>
-
-      <div className="sidebar-footer">
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span style={{ fontSize: '0.85rem', fontWeight: '600', color: '#f3f4f6' }}>
-            {user?.full_name || user?.username || 'Operator'}
-          </span>
-          <span style={{ fontSize: '0.75rem', color: '#9ca3af', textTransform: 'capitalize' }}>
-            {user?.role || 'admin'}
-          </span>
-        </div>
-        <button
-          onClick={logout}
-          title="Sign Out"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: '#9ca3af',
-            cursor: 'pointer',
-            padding: '4px',
-            borderRadius: '4px',
-          }}
-        >
-          <LogOut size={18} />
-        </button>
-      </div>
     </aside>
   );
 };

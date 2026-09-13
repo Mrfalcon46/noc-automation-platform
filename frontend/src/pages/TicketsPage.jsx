@@ -1,29 +1,47 @@
 import React, { useEffect, useState } from 'react';
 import { ticketsApi, engineersApi } from '../api/client';
 import { AlertBadge } from '../components/AlertBadge';
-import { FileText, MessageSquare, UserCheck, RefreshCw, Send } from 'lucide-react';
+import { Modal } from '../components/Modal';
+import { useToast } from '../context/ToastContext';
+import {
+  FileText,
+  MessageSquare,
+  UserCheck,
+  RefreshCw,
+  Send,
+  Kanban,
+  List,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+  Plus,
+  ArrowRight,
+  ShieldAlert,
+  Server,
+  X,
+} from 'lucide-react';
 
 export const TicketsPage = () => {
   const [tickets, setTickets] = useState([]);
   const [engineers, setEngineers] = useState([]);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [viewMode, setViewMode] = useState('list'); // 'list' as default or 'kanban'
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [newComment, setNewComment] = useState('');
+  const [createModal, setCreateModal] = useState({ isOpen: false, title: '', description: '', priority: 'P1', engineer_id: '' });
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const toast = useToast();
 
   const fetchData = async (showToast = false) => {
     setLoading(true);
     try {
-      const params = {};
-      if (statusFilter) params.status = statusFilter;
       const [tRes, eRes] = await Promise.all([
-        ticketsApi.list(params),
+        ticketsApi.list(),
         engineersApi.list(),
       ]);
-      const list = Array.isArray(tRes.data) ? tRes.data : (tRes.data?.items || []);
+      const list = Array.isArray(tRes.data) ? tRes.data : tRes.data?.items || [];
       setTickets(list);
-      setEngineers(Array.isArray(eRes.data) ? eRes.data : (eRes.data?.items || []));
+      setEngineers(Array.isArray(eRes.data) ? eRes.data : eRes.data?.items || []);
 
       if (selectedTicket) {
         const refreshed = await ticketsApi.get(selectedTicket.id);
@@ -31,12 +49,11 @@ export const TicketsPage = () => {
       }
 
       if (showToast) {
-        setFeedback({ type: 'success', message: `Tickets refreshed (${list.length} ticket${list.length === 1 ? '' : 's'})` });
-        setTimeout(() => setFeedback(null), 3000);
+        toast.success(`Loaded ${list.length} tickets`);
       }
     } catch (err) {
       console.error('Failed fetching tickets', err);
-      setFeedback({ type: 'error', message: 'Failed fetching tickets: ' + (err.response?.data?.detail || err.message) });
+      toast.error('Failed to load tickets');
     } finally {
       setLoading(false);
     }
@@ -44,184 +61,234 @@ export const TicketsPage = () => {
 
   useEffect(() => {
     fetchData(false);
-  }, [statusFilter]);
+  }, []);
 
   const handleStatusChange = async (ticketId, newStatus) => {
     try {
       await ticketsApi.update(ticketId, { status: newStatus });
-      setFeedback({ type: 'success', message: `Ticket status updated to ${newStatus}` });
-      setTimeout(() => setFeedback(null), 3000);
+      toast.success(`Ticket status updated to ${newStatus}`);
       fetchData(false);
     } catch (err) {
-      setFeedback({ type: 'error', message: 'Failed updating ticket status' });
+      toast.error('Failed updating ticket status');
     }
   };
 
   const handleAssignEngineer = async (ticketId, engineerId) => {
     try {
-      await ticketsApi.assign(ticketId, engineerId || null);
-      setFeedback({ type: 'success', message: 'Engineer assigned to ticket' });
-      setTimeout(() => setFeedback(null), 3000);
+      await ticketsApi.assign(ticketId, engineerId ? parseInt(engineerId, 10) : null);
+      toast.success('Engineer assigned');
       fetchData(false);
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: 'Failed updating engineer assignment: ' + (err.response?.data?.detail || err.message),
-      });
+      toast.error('Assignment failed: ' + (err.response?.data?.detail || err.message));
     }
   };
 
   const handleAddComment = async () => {
     if (!newComment.trim() || !selectedTicket) return;
+    setSubmitting(true);
     try {
       await ticketsApi.addComment(selectedTicket.id, newComment, false);
       setNewComment('');
       const refreshed = await ticketsApi.get(selectedTicket.id);
       setSelectedTicket(refreshed.data);
-      setFeedback({ type: 'success', message: 'Comment added' });
-      setTimeout(() => setFeedback(null), 3000);
+      toast.success('Comment logged');
     } catch (err) {
-      setFeedback({ type: 'error', message: 'Failed to add comment' });
+      toast.error('Failed to post comment');
+    } finally {
+      setSubmitting(false);
     }
   };
+
+  const handleCreateTicket = async () => {
+    if (!createModal.title.trim()) {
+      toast.error('Ticket title is required');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const payload = {
+        title: createModal.title,
+        description: createModal.description || 'Manual incident dispatch',
+        priority: createModal.priority,
+        engineer_id: createModal.engineer_id ? parseInt(createModal.engineer_id, 10) : null,
+      };
+      const res = await ticketsApi.create(payload);
+      toast.success(`Created incident ${res.data.ticket_number}`);
+      setCreateModal({ isOpen: false, title: '', description: '', priority: 'P1', engineer_id: '' });
+      fetchData(false);
+    } catch (err) {
+      toast.error('Failed creating ticket: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const COLUMNS = [
+    { id: 'open', title: 'Open & Unassigned', color: 'var(--status-critical)' },
+    { id: 'assigned', title: 'Assigned', color: 'var(--status-warning)' },
+    { id: 'in_progress', title: 'In Progress', color: 'var(--primary)' },
+    { id: 'resolved', title: 'Resolved', color: 'var(--status-ok)' },
+  ];
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Incident Tickets</h1>
-          <p className="page-subtitle">Automated incident tracking and engineer dispatch pipeline</p>
+          <h1 className="page-title">
+            <FileText size={24} color="var(--primary)" />
+            <span>Incident Response & SLA Queue</span>
+          </h1>
+          <p className="page-subtitle">SLA-monitored incident triage with automated tier escalation</p>
         </div>
-        <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
-        </button>
-      </div>
+        <div style={{ display: 'flex', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', background: 'var(--bg-input)', borderRadius: 'var(--radius-md)', padding: '0.2rem', border: '1px solid var(--border-card)' }}>
+            <button
+              className={`btn btn-sm ${viewMode === 'kanban' ? 'btn-primary' : ''}`}
+              style={{ background: viewMode === 'kanban' ? 'var(--primary)' : 'transparent', border: 'none' }}
+              onClick={() => setViewMode('kanban')}
+            >
+              <Kanban size={14} />
+              <span>Kanban</span>
+            </button>
+            <button
+              className={`btn btn-sm ${viewMode === 'list' ? 'btn-primary' : ''}`}
+              style={{ background: viewMode === 'list' ? 'var(--primary)' : 'transparent', border: 'none' }}
+              onClick={() => setViewMode('list')}
+            >
+              <List size={14} />
+              <span>List</span>
+            </button>
+          </div>
 
-      {/* ── Feedback Banner ────────────────────────────────────────── */}
-      {feedback && (
-        <div
-          style={{
-            marginBottom: '1.25rem',
-            padding: '0.75rem 1.25rem',
-            borderRadius: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            background: feedback.type === 'success' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-            border: `1px solid ${feedback.type === 'success' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'}`,
-            color: feedback.type === 'success' ? '#10b981' : '#ef4444',
-            fontSize: '0.85rem',
-          }}
-        >
-          <span>{feedback.message}</span>
+          <button className="btn btn-secondary" onClick={() => fetchData(true)} disabled={loading}>
+            <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+            <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+
           <button
-            onClick={() => setFeedback(null)}
-            style={{ background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer' }}
+            className="btn btn-primary"
+            onClick={() => setCreateModal({ isOpen: true, title: '', description: '', priority: 'P1', engineer_id: '' })}
           >
-            ✕
+            <Plus size={15} />
+            <span>New Incident</span>
           </button>
         </div>
-      )}
-
-      {/* ── Status Filter Bar ───────────────────────────────────────── */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem' }}>
-        {['', 'open', 'assigned', 'in_progress', 'resolved', 'closed'].map((st) => (
-          <button
-            key={st}
-            className={`btn ${statusFilter === st ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ textTransform: 'capitalize', padding: '0.45rem 1rem', fontSize: '0.825rem' }}
-            onClick={() => setStatusFilter(st)}
-          >
-            {st || 'All Tickets'}
-          </button>
-        ))}
       </div>
 
-      {/* ── Tickets Layout (Master-Detail) ──────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: selectedTicket ? '1fr 400px' : '1fr', gap: '1.5rem' }}>
-        {/* Tickets Table */}
+      {/* ── Main View Area (Kanban or Table) ────────────────────────── */}
+      {viewMode === 'kanban' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.25rem', alignItems: 'start' }}>
+          {COLUMNS.map((col) => {
+            const colTickets = tickets.filter((t) => t.status === col.id);
+            return (
+              <div
+                key={col.id}
+                className="card"
+                style={{
+                  padding: '1rem',
+                  minHeight: '600px',
+                  background: 'rgba(15, 23, 38, 0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.75rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border-subtle)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: col.color }} />
+                    <span>{col.title}</span>
+                  </div>
+                  <span className="sidebar-counter neutral">{colTickets.length}</span>
+                </div>
+
+                {colTickets.length === 0 ? (
+                  <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+                    No tickets
+                  </div>
+                ) : (
+                  colTickets.map((ticket) => (
+                    <div
+                      key={ticket.id}
+                      onClick={() => setSelectedTicket(ticket)}
+                      style={{
+                        padding: '1rem',
+                        borderRadius: 'var(--radius-md)',
+                        background: 'var(--bg-input)',
+                        border: '1px solid var(--border-card)',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--border-focus)')}
+                      onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--border-card)')}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                        <span className="code-pill">{ticket.ticket_number}</span>
+                        <AlertBadge severity={ticket.priority === 'P1' ? 'critical' : ticket.priority === 'P2' ? 'warning' : 'info'} />
+                      </div>
+
+                      <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+                        {ticket.title}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <Clock size={12} />
+                          <span>{ticket.created_at ? new Date(ticket.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recent'}</span>
+                        </div>
+                        {ticket.assignments?.[0]?.engineer?.name ? (
+                          <span style={{ color: 'var(--text-secondary)' }}>👤 {ticket.assignments[0].engineer.name}</span>
+                        ) : (
+                          <span style={{ color: 'var(--status-critical)' }}>Unassigned</span>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* List View */
         <div className="table-container">
           <table className="table">
             <thead>
               <tr>
-                <th>Ticket #</th>
+                <th>Ticket ID</th>
+                <th>Incident Details</th>
                 <th>Priority</th>
-                <th>Title</th>
                 <th>Status</th>
-                <th>Assigned Engineer</th>
-                <th>Created</th>
-                <th>Details</th>
+                <th>Assignee</th>
+                <th>Created At</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {tickets.length === 0 ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '3rem', color: '#9ca3af' }}>
-                    No incident tickets found.
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>
+                    No incident tickets in queue
                   </td>
                 </tr>
               ) : (
-                tickets.map((t) => (
-                  <tr
-                    key={t.id}
-                    style={{
-                      cursor: 'pointer',
-                      background: selectedTicket?.id === t.id ? 'rgba(59, 130, 246, 0.08)' : 'transparent',
-                    }}
-                    onClick={() => setSelectedTicket(t)}
-                  >
-                    <td style={{ fontFamily: 'var(--font-mono)', fontWeight: '600', color: '#3b82f6' }}>
-                      {t.ticket_number}
-                    </td>
+                tickets.map((ticket) => (
+                  <tr key={ticket.id} onClick={() => setSelectedTicket(ticket)} style={{ cursor: 'pointer' }}>
+                    <td><span className="code-pill">{ticket.ticket_number}</span></td>
                     <td>
-                      <AlertBadge severity={t.priority} />
+                      <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{ticket.title}</div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>{ticket.description?.substring(0, 60)}...</div>
                     </td>
-                    <td style={{ fontWeight: '500' }}>{t.title}</td>
+                    <td><AlertBadge severity={ticket.priority === 'P1' ? 'critical' : ticket.priority === 'P2' ? 'warning' : 'info'} /></td>
+                    <td><span className="badge badge-info">{ticket.status}</span></td>
                     <td>
-                      <select
-                        className="select"
-                        style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', width: 'auto' }}
-                        value={t.status}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => handleStatusChange(t.id, e.target.value)}
-                      >
-                        <option value="open">Open</option>
-                        <option value="assigned">Assigned</option>
-                        <option value="in_progress">In-Progress</option>
-                        <option value="resolved">Resolved</option>
-                        <option value="closed">Closed</option>
-                      </select>
+                      <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                        {ticket.assignments?.[0]?.engineer?.name || 'Unassigned'}
+                      </span>
                     </td>
-                    <td>
-                      <select
-                        className="select"
-                        style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', width: 'auto' }}
-                        value={t.assignments?.[0]?.engineer_id || ''}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => handleAssignEngineer(t.id, e.target.value ? Number(e.target.value) : null)}
-                      >
-                        <option value="">Unassigned</option>
-                        {engineers.map((eng) => (
-                          <option key={eng.id} value={eng.id}>
-                            {eng.name} (Tier {eng.tier})
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
-                      {new Date(t.created_at).toLocaleString()}
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-secondary"
-                        style={{ padding: '0.25rem 0.65rem', fontSize: '0.75rem' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedTicket(t);
-                        }}
-                      >
-                        Notes
+                    <td><span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{new Date(ticket.created_at).toLocaleString()}</span></td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button className="btn btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); setSelectedTicket(ticket); }}>
+                        Inspect
                       </button>
                     </td>
                   </tr>
@@ -230,65 +297,209 @@ export const TicketsPage = () => {
             </tbody>
           </table>
         </div>
+      )}
 
-        {/* Detail / Comments Drawer */}
+      {/* ── Slide-Over / Modal: Selected Ticket Detail & Comments ──── */}
+      <Modal
+        isOpen={!!selectedTicket}
+        onClose={() => setSelectedTicket(null)}
+        title={selectedTicket ? `Incident ${selectedTicket.ticket_number} — ${selectedTicket.title}` : 'Ticket Details'}
+        maxWidth="700px"
+      >
         {selectedTicket && (
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', height: '650px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1.1rem', color: '#3b82f6' }}>{selectedTicket.ticket_number}</h3>
-                <p style={{ fontSize: '0.8rem', color: '#9ca3af' }}>{selectedTicket.title}</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {/* Quick Status & Assignee Bar */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '0.85rem 1rem',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border-card)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <span className="form-label" style={{ margin: 0 }}>Status:</span>
+                <select
+                  className="form-select"
+                  style={{ width: 'auto', padding: '0.35rem 0.65rem' }}
+                  value={selectedTicket.status}
+                  onChange={(e) => handleStatusChange(selectedTicket.id, e.target.value)}
+                >
+                  <option value="open">Open</option>
+                  <option value="assigned">Assigned</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="resolved">Resolved</option>
+                  <option value="closed">Closed</option>
+                </select>
               </div>
-              <button
-                onClick={() => setSelectedTicket(null)}
-                style={{ background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer' }}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <span className="form-label" style={{ margin: 0 }}>Assignee:</span>
+                <select
+                  className="form-select"
+                  style={{ width: 'auto', padding: '0.35rem 0.65rem' }}
+                  value={selectedTicket.assignments?.[0]?.engineer_id || ''}
+                  onChange={(e) => handleAssignEngineer(selectedTicket.id, e.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  {engineers.map((eng) => (
+                    <option key={eng.id} value={eng.id}>
+                      {eng.name} (Tier {eng.tier})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Description */}
+            <div>
+              <div className="form-label">Incident Context & Symptoms</div>
+              <div
+                style={{
+                  padding: '0.85rem 1rem',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--bg-app)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: '0.88rem',
+                  color: 'var(--text-secondary)',
+                  lineHeight: 1.6,
+                }}
               >
-                ✕
-              </button>
+                {selectedTicket.description || 'No description provided.'}
+              </div>
             </div>
 
-            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1rem' }}>
-              {selectedTicket.comments?.length === 0 ? (
-                <div style={{ textAlign: 'center', color: '#6b7280', marginTop: '2rem' }}>
-                  No work notes logged yet.
-                </div>
-              ) : (
-                selectedTicket.comments?.map((c) => (
-                  <div
-                    key={c.id}
-                    style={{
-                      background: 'var(--bg-input)',
-                      padding: '0.75rem',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border-color)',
-                      fontSize: '0.825rem',
-                    }}
-                  >
-                    <div style={{ fontSize: '0.7rem', color: '#9ca3af', marginBottom: '4px' }}>
-                      {new Date(c.created_at).toLocaleString()}
-                    </div>
-                    <div style={{ color: '#e5e7eb' }}>{c.comment}</div>
+            {/* Comments & Escalation Timeline */}
+            <div>
+              <div className="form-label">Activity & SLA Escalation Timeline</div>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.65rem',
+                  maxHeight: '260px',
+                  overflowY: 'auto',
+                  paddingRight: '0.5rem',
+                }}
+              >
+                {selectedTicket.comments?.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-dim)', fontSize: '0.85rem' }}>
+                    No comments logged yet
                   </div>
-                ))
-              )}
+                ) : (
+                  selectedTicket.comments?.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        padding: '0.75rem 1rem',
+                        borderRadius: 'var(--radius-md)',
+                        background: c.comment?.includes('[SLA Escalation') ? 'var(--status-critical-bg)' : 'var(--bg-input)',
+                        border: `1px solid ${c.comment?.includes('[SLA Escalation') ? 'var(--status-critical-border)' : 'var(--border-card)'}`,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.25rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                        <strong style={{ color: 'var(--text-secondary)' }}>{c.author?.full_name || 'System / Auto-Escalation'}</strong>
+                        <span>{new Date(c.created_at).toLocaleTimeString()}</span>
+                      </div>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--text-main)', lineHeight: 1.5 }}>
+                        {c.comment}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
 
-            {/* Add note input */}
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <input
-                className="input"
-                placeholder="Log work note / WhatsApp update..."
-                value={newComment}
-                onChange={(e) => setNewComment(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAddComment()}
-              />
-              <button className="btn btn-primary" onClick={handleAddComment} style={{ padding: '0.65rem' }}>
-                <Send size={16} />
+            {/* New Comment Input */}
+            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end' }}>
+              <div style={{ flex: 1 }}>
+                <textarea
+                  className="form-textarea"
+                  style={{ minHeight: '60px' }}
+                  placeholder="Add operator notes, resolution steps, or status update..."
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                />
+              </div>
+              <button className="btn btn-primary" onClick={handleAddComment} disabled={submitting || !newComment.trim()}>
+                <Send size={15} />
+                <span>Post</span>
               </button>
             </div>
           </div>
         )}
-      </div>
+      </Modal>
+
+      {/* ── Create New Incident Modal ──────────────────────────────── */}
+      <Modal
+        isOpen={createModal.isOpen}
+        onClose={() => setCreateModal({ isOpen: false, title: '', description: '', priority: 'P1', engineer_id: '' })}
+        title="Dispatch New Incident Ticket"
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setCreateModal({ isOpen: false, title: '', description: '', priority: 'P1', engineer_id: '' })}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={handleCreateTicket} disabled={submitting}>
+              {submitting ? 'Dispatching...' : 'Dispatch Incident'}
+            </button>
+          </>
+        }
+      >
+        <div className="form-group">
+          <label className="form-label">Incident Title *</label>
+          <input
+            type="text"
+            className="form-input"
+            placeholder="e.g. Core Switch SW-01 BGP Flapping"
+            value={createModal.title}
+            onChange={(e) => setCreateModal((prev) => ({ ...prev, title: e.target.value }))}
+          />
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Priority Level</label>
+          <select
+            className="form-select"
+            value={createModal.priority}
+            onChange={(e) => setCreateModal((prev) => ({ ...prev, priority: e.target.value }))}
+          >
+            <option value="P1">P1 — Critical Outage (10m SLA)</option>
+            <option value="P2">P2 — Major Degradation (20m SLA)</option>
+            <option value="P3">P3 — Moderate / Normal (60m SLA)</option>
+            <option value="P4">P4 — Low Severity / Maintenance</option>
+          </select>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Assign Engineer (Optional)</label>
+          <select
+            className="form-select"
+            value={createModal.engineer_id}
+            onChange={(e) => setCreateModal((prev) => ({ ...prev, engineer_id: e.target.value }))}
+          >
+            <option value="">Auto-dispatch or unassigned</option>
+            {engineers.map((eng) => (
+              <option key={eng.id} value={eng.id}>
+                {eng.name} (Tier {eng.tier}) {eng.is_on_call ? '— ON CALL' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Description & Troubleshooting Context</label>
+          <textarea
+            className="form-textarea"
+            placeholder="Enter incident context, affected switches, VLANs, or customer impact..."
+            value={createModal.description}
+            onChange={(e) => setCreateModal((prev) => ({ ...prev, description: e.target.value }))}
+          />
+        </div>
+      </Modal>
     </div>
   );
 };

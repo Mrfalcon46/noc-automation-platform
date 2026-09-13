@@ -1,38 +1,45 @@
 import React, { useEffect, useState } from 'react';
-import { alertsApi } from '../api/client';
+import { alertsApi, ticketsApi } from '../api/client';
 import { AlertBadge } from '../components/AlertBadge';
-import { AlertTriangle, CheckCircle, CheckCircle2, AlertCircle, RefreshCw, Check } from 'lucide-react';
+import { Modal } from '../components/Modal';
+import { useToast } from '../context/ToastContext';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  RefreshCw,
+  Search,
+  Check,
+  FilePlus,
+  ShieldAlert,
+  Server,
+  Filter,
+  ArrowUpDown,
+} from 'lucide-react';
 
 export const AlertsPage = () => {
   const [alerts, setAlerts] = useState([]);
-  const [severityFilter, setSeverityFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTab, setActiveTab] = useState('all'); // all, critical, warning, acked, cleared
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState(null);
   const [ackModal, setAckModal] = useState({ isOpen: false, alertId: null, note: '' });
+  const [ticketModal, setTicketModal] = useState({ isOpen: false, alert: null, priority: 'P1', description: '' });
+  const [submitting, setSubmitting] = useState(false);
+  const toast = useToast();
+  const navigate = useNavigate();
 
   const fetchAlerts = async (showToast = false) => {
     setLoading(true);
     try {
-      const params = {};
-      if (severityFilter) params.severity = severityFilter;
-      if (statusFilter) params.status = statusFilter;
-      const res = await alertsApi.list(params);
-      const list = Array.isArray(res.data) ? res.data : (res.data?.items || []);
+      const res = await alertsApi.list();
+      const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
       setAlerts(list);
       if (showToast) {
-        setFeedback({
-          type: 'success',
-          message: `Alerts feed refreshed (${list.length} alert${list.length === 1 ? '' : 's'})`,
-        });
-        setTimeout(() => setFeedback(null), 3500);
+        toast.success(`Loaded ${list.length} network alerts`);
       }
     } catch (err) {
       console.error('Failed to load alerts', err);
-      setFeedback({
-        type: 'error',
-        message: 'Failed to load alerts: ' + (err.response?.data?.detail || err.message),
-      });
+      toast.error('Failed to load alerts from LibreNMS');
     } finally {
       setLoading(false);
     }
@@ -40,163 +47,227 @@ export const AlertsPage = () => {
 
   useEffect(() => {
     fetchAlerts(false);
-  }, [severityFilter, statusFilter]);
+  }, []);
 
-  const submitAck = async () => {
+  const handleAckSubmit = async () => {
+    setSubmitting(true);
     try {
-      await alertsApi.acknowledge(ackModal.alertId, ackModal.note || 'Acknowledged by operator');
+      await alertsApi.acknowledge(ackModal.alertId, ackModal.note || 'Acknowledged via NOC Alert Portal');
+      toast.success(`Alert #${ackModal.alertId} acknowledged`);
       setAckModal({ isOpen: false, alertId: null, note: '' });
-      setFeedback({ type: 'success', message: 'Alert acknowledged successfully' });
-      setTimeout(() => setFeedback(null), 3500);
       fetchAlerts(false);
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        message: 'Failed acknowledging alert: ' + (err.response?.data?.detail || err.message),
-      });
+      toast.error('ACK failed: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSubmitting(false);
     }
   };
+
+  const handleCreateTicketFromAlert = async () => {
+    if (!ticketModal.alert) return;
+    setSubmitting(true);
+    try {
+      const payload = {
+        title: `Incident: ${ticketModal.alert.rule_name || ticketModal.alert.device_hostname || 'Network Outage'}`,
+        description: ticketModal.description || ticketModal.alert.message || `Alert #${ticketModal.alert.id} triggered on ${ticketModal.alert.device_hostname}`,
+        priority: ticketModal.priority,
+        device_id: ticketModal.alert.device_id || null,
+        alert_id: ticketModal.alert.id,
+      };
+      const res = await ticketsApi.create(payload);
+      toast.success(`Ticket ${res.data.ticket_number} created successfully`);
+      setTicketModal({ isOpen: false, alert: null, priority: 'P1', description: '' });
+      navigate('/tickets');
+    } catch (err) {
+      toast.error('Failed creating ticket: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Filter alerts by tab and search
+  const filteredAlerts = alerts.filter((a) => {
+    const sev = (a.severity || '').toLowerCase();
+    const isCrit = sev === 'critical' || a.state === 1;
+    const isWarn = sev === 'warning';
+    const isAck = a.state === 2;
+    const isCleared = a.state === 0;
+
+    if (activeTab === 'critical' && !isCrit) return false;
+    if (activeTab === 'warning' && !isWarn) return false;
+    if (activeTab === 'acked' && !isAck) return false;
+    if (activeTab === 'cleared' && !isCleared) return false;
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const matchHost = (a.device_hostname || '').toLowerCase().includes(q);
+      const matchRule = (a.rule_name || '').toLowerCase().includes(q);
+      const matchMsg = (a.message || '').toLowerCase().includes(q);
+      const matchId = String(a.id).includes(q);
+      return matchHost || matchRule || matchMsg || matchId;
+    }
+
+    return true;
+  });
+
+  const criticalCount = alerts.filter((a) => (a.severity || '').toLowerCase() === 'critical' || a.state === 1).length;
+  const warningCount = alerts.filter((a) => (a.severity || '').toLowerCase() === 'warning').length;
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Network Alerts Feed</h1>
+          <h1 className="page-title">
+            <AlertTriangle size={24} color="var(--status-critical)" />
+            <span>Network Alerts Feed</span>
+          </h1>
           <p className="page-subtitle">Real-time alerts collected via LibreNMS integration poller</p>
         </div>
         <button className="btn btn-secondary" onClick={() => fetchAlerts(true)} disabled={loading}>
-          <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
           <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
         </button>
       </div>
 
-      {/* ── Status / Feedback Banner ─────────────────────────────────── */}
-      {feedback && (
-        <div
-          style={{
-            marginBottom: '1.25rem',
-            padding: '0.85rem 1.25rem',
-            borderRadius: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.75rem',
-            background:
-              feedback.type === 'success'
-                ? 'rgba(16, 185, 129, 0.15)'
-                : 'rgba(239, 68, 68, 0.15)',
-            border: `1px solid ${
-              feedback.type === 'success'
-                ? 'rgba(16, 185, 129, 0.35)'
-                : 'rgba(239, 68, 68, 0.35)'
-            }`,
-            color: feedback.type === 'success' ? '#10b981' : '#ef4444',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-            {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
-            <span style={{ fontSize: '0.875rem', fontWeight: '500', color: '#f3f4f6' }}>
-              {feedback.message}
-            </span>
-          </div>
+      {/* ── Filter Bar & Tabs ───────────────────────────────────────── */}
+      <div
+        className="card"
+        style={{
+          padding: '1rem',
+          marginBottom: '1.5rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '1rem',
+        }}
+      >
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <button
-            onClick={() => setFeedback(null)}
-            style={{ background: 'transparent', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: '1rem' }}
+            className={`btn btn-sm ${activeTab === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveTab('all')}
           >
-            ✕
+            All Alerts ({alerts.length})
+          </button>
+          <button
+            className={`btn btn-sm ${activeTab === 'critical' ? 'btn-danger' : 'btn-secondary'}`}
+            onClick={() => setActiveTab('critical')}
+          >
+            Critical ({criticalCount})
+          </button>
+          <button
+            className={`btn btn-sm ${activeTab === 'warning' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveTab('warning')}
+          >
+            Warnings ({warningCount})
+          </button>
+          <button
+            className={`btn btn-sm ${activeTab === 'acked' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveTab('acked')}
+          >
+            Acknowledged
           </button>
         </div>
-      )}
 
-      {/* ── Filters ─────────────────────────────────────────────────── */}
-      <div className="card" style={{ marginBottom: '1.5rem', display: 'flex', gap: '1rem', alignItems: 'center' }}>
-        <div style={{ flex: 1 }}>
-          <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
-            Filter by Severity
-          </label>
-          <select
-            className="select"
-            value={severityFilter}
-            onChange={(e) => setSeverityFilter(e.target.value)}
-          >
-            <option value="">All Severities</option>
-            <option value="critical">Critical</option>
-            <option value="warning">Warning</option>
-            <option value="ok">Resolved / OK</option>
-          </select>
-        </div>
-
-        <div style={{ flex: 1 }}>
-          <label style={{ fontSize: '0.8rem', color: '#9ca3af', display: 'block', marginBottom: '4px' }}>
-            Filter by Status
-          </label>
-          <select
-            className="select"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="acknowledged">Acknowledged</option>
-            <option value="cleared">Cleared</option>
-          </select>
+        <div className="search-bar-wrapper" style={{ width: '280px' }}>
+          <Search size={15} className="search-bar-icon" />
+          <input
+            type="text"
+            className="search-bar-input"
+            placeholder="Search rule, switch, ID..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
         </div>
       </div>
 
-      {/* ── Alerts Table ────────────────────────────────────────────── */}
+      {/* ── Alerts Data Table ──────────────────────────────────────── */}
       <div className="table-container">
         <table className="table">
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Severity</th>
-              <th>Rule Name</th>
-              <th>Switch / Device</th>
-              <th>Status</th>
+              <th>ID & Severity</th>
+              <th>Trigger Rule</th>
+              <th>Target Switch / Device</th>
               <th>Timestamp</th>
-              <th>Action</th>
+              <th>Status</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
-            {alerts.length === 0 ? (
+            {filteredAlerts.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '3rem', color: '#9ca3af' }}>
-                  <CheckCircle size={32} color="#10b981" style={{ margin: '0 auto 12px', display: 'block' }} />
-                  No alerts matching the selected filters.
+                <td colSpan={6} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>
+                  {loading ? 'Polling active network alerts...' : 'No alerts match the selected filter'}
                 </td>
               </tr>
             ) : (
-              alerts.map((a) => (
-                <tr key={a.id}>
-                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', color: '#9ca3af' }}>
-                    #{a.librenms_alert_id}
+              filteredAlerts.map((alert) => (
+                <tr key={alert.id}>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                      <span className="code-pill">#{alert.id}</span>
+                      <AlertBadge severity={alert.severity || (alert.state === 1 ? 'critical' : 'warning')} />
+                    </div>
                   </td>
                   <td>
-                    <AlertBadge severity={a.severity} />
+                    <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>
+                      {alert.rule_name || 'Generic Alert'}
+                    </div>
+                    {alert.message && (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', maxWidth: '340px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {alert.message}
+                      </div>
+                    )}
                   </td>
-                  <td style={{ fontWeight: '600' }}>{a.rule_name}</td>
                   <td>
-                    <div>{a.device?.hostname || 'Unknown Host'}</div>
-                    <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>{a.device?.ip_address}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <Server size={14} color="var(--text-dim)" />
+                      <span style={{ fontWeight: 500, color: 'var(--text-secondary)' }}>
+                        {alert.device_hostname || `Device #${alert.device_id || 'N/A'}`}
+                      </span>
+                    </div>
                   </td>
                   <td>
-                    <span style={{ textTransform: 'capitalize', fontSize: '0.8rem', color: '#9ca3af' }}>
-                      {a.status}
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                      {alert.created_at ? new Date(alert.created_at).toLocaleString() : 'Recent'}
                     </span>
                   </td>
-                  <td style={{ fontSize: '0.8rem', color: '#9ca3af' }}>
-                    {new Date(a.first_triggered_at || a.created_at || Date.now()).toLocaleString()}
-                  </td>
                   <td>
-                    {a.status !== 'acknowledged' && (
-                      <button
-                        className="btn btn-secondary"
-                        style={{ padding: '0.35rem 0.75rem', fontSize: '0.75rem' }}
-                        onClick={() => setAckModal({ isOpen: true, alertId: a.id, note: '' })}
-                      >
-                        <Check size={14} /> ACK
-                      </button>
+                    {alert.state === 2 ? (
+                      <span className="badge badge-info">Acked</span>
+                    ) : alert.state === 1 ? (
+                      <span className="badge badge-critical">Active Firing</span>
+                    ) : (
+                      <span className="badge badge-ok">Cleared</span>
                     )}
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                      {alert.state !== 2 && (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setAckModal({ isOpen: true, alertId: alert.id, note: '' })}
+                        >
+                          <Check size={13} />
+                          <span>ACK</span>
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() =>
+                          setTicketModal({
+                            isOpen: true,
+                            alert,
+                            priority: alert.severity === 'critical' ? 'P1' : 'P2',
+                            description: alert.message || '',
+                          })
+                        }
+                      >
+                        <FilePlus size={13} />
+                        <span>Ticket</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))
@@ -205,46 +276,73 @@ export const AlertsPage = () => {
         </table>
       </div>
 
-      {/* ── ACK Modal ───────────────────────────────────────────────── */}
-      {ackModal.isOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0,0,0,0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-        >
-          <div className="card" style={{ width: '420px', maxWidth: '90vw' }}>
-            <h3 style={{ marginBottom: '1rem' }}>Acknowledge Alert</h3>
-            <p style={{ fontSize: '0.875rem', color: '#9ca3af', marginBottom: '1rem' }}>
-              Add an optional triage note to attach to this alert record and forward to LibreNMS.
-            </p>
-            <textarea
-              className="textarea"
-              placeholder="e.g. Investigation in progress, checking SFP..."
-              rows={3}
-              value={ackModal.note}
-              onChange={(e) => setAckModal({ ...ackModal, note: e.target.value })}
-              style={{ marginBottom: '1.5rem' }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setAckModal({ isOpen: false, alertId: null, note: '' })}
-              >
-                Cancel
-              </button>
-              <button className="btn btn-primary" onClick={submitAck}>
-                Confirm ACK
-              </button>
-            </div>
-          </div>
+      {/* ── ACK Modal ──────────────────────────────────────────────── */}
+      <Modal
+        isOpen={ackModal.isOpen}
+        onClose={() => setAckModal({ isOpen: false, alertId: null, note: '' })}
+        title={`Acknowledge Alert #${ackModal.alertId}`}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setAckModal({ isOpen: false, alertId: null, note: '' })}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={handleAckSubmit} disabled={submitting}>
+              {submitting ? 'Acknowledging...' : 'Confirm Acknowledge'}
+            </button>
+          </>
+        }
+      >
+        <div className="form-group">
+          <label className="form-label">Acknowledgement Note (Optional)</label>
+          <textarea
+            className="form-textarea"
+            placeholder="e.g. Investigating switch port flap on Core-SW-01..."
+            value={ackModal.note}
+            onChange={(e) => setAckModal((prev) => ({ ...prev, note: e.target.value }))}
+          />
         </div>
-      )}
+      </Modal>
+
+      {/* ── Create Ticket Modal ────────────────────────────────────── */}
+      <Modal
+        isOpen={ticketModal.isOpen}
+        onClose={() => setTicketModal({ isOpen: false, alert: null, priority: 'P1', description: '' })}
+        title="Convert Alert to Incident Ticket"
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setTicketModal({ isOpen: false, alert: null, priority: 'P1', description: '' })}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={handleCreateTicketFromAlert} disabled={submitting}>
+              {submitting ? 'Creating...' : 'Create Ticket'}
+            </button>
+          </>
+        }
+      >
+        <div className="form-group">
+          <label className="form-label">Priority Level</label>
+          <select
+            className="form-select"
+            value={ticketModal.priority}
+            onChange={(e) => setTicketModal((prev) => ({ ...prev, priority: e.target.value }))}
+          >
+            <option value="P1">P1 — Critical Outage (10m SLA)</option>
+            <option value="P2">P2 — Major Degradation (20m SLA)</option>
+            <option value="P3">P3 — Moderate / Normal (60m SLA)</option>
+            <option value="P4">P4 — Low Severity Maintenance</option>
+          </select>
+        </div>
+
+        <div className="form-group">
+          <label className="form-label">Incident Description & Context</label>
+          <textarea
+            className="form-textarea"
+            placeholder="Detail the failure symptoms and initial impact assessment..."
+            value={ticketModal.description}
+            onChange={(e) => setTicketModal((prev) => ({ ...prev, description: e.target.value }))}
+          />
+        </div>
+      </Modal>
     </div>
   );
 };
