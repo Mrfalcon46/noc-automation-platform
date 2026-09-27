@@ -98,7 +98,12 @@ async def login(
             detail="Too many login attempts. Please wait a minute and try again.",
         )
 
-    result = await db.execute(select(User).where(User.email == payload.email))
+    normalized_identifier = payload.email.strip().lower()
+    if "@" not in normalized_identifier:
+        # If user entered shorthand username like 'admin', map to default domain
+        normalized_identifier = f"{normalized_identifier}@noc.local"
+
+    result = await db.execute(select(User).where(User.email.ilike(normalized_identifier)))
     user = result.scalar_one_or_none()
 
     if not user or not verify_password(payload.password, user.hashed_password):

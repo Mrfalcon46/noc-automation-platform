@@ -89,10 +89,10 @@ export const LoginPage = () => {
             <div className="search-bar-wrapper">
               <Mail size={15} className="search-bar-icon" />
               <input
-                type="email"
+                type="text"
                 className="search-bar-input"
                 style={{ paddingLeft: '2.4rem' }}
-                placeholder="admin@noc.local"
+                placeholder="Enter email or username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
@@ -133,7 +133,7 @@ export const LoginPage = () => {
           </button>
         </form>
 
-        <div style={{ marginTop: '2rem', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
+        <div style={{ marginTop: '1.75rem', textAlign: 'center', fontSize: '0.75rem', color: 'var(--text-dim)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
           <Radio size={12} color="var(--status-ok)" />
           <span>Protected by Redis distributed rate limiting & token blacklist</span>
         </div>
