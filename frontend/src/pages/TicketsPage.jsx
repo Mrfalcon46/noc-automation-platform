@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ticketsApi, engineersApi } from '../api/client';
 import { AlertBadge } from '../components/AlertBadge';
 import { Modal } from '../components/Modal';
+import { CustomSelect } from '../components/CustomSelect';
 import { useToast } from '../context/ToastContext';
 import {
   FileText,
@@ -358,35 +359,34 @@ export const TicketsPage = () => {
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                 <span className="form-label" style={{ margin: 0 }}>Status:</span>
-                <select
-                  className="form-select"
-                  style={{ width: 'auto', minWidth: '160px', padding: '0.4rem 2rem 0.4rem 0.8rem' }}
+                <CustomSelect
+                  style={{ width: 'auto', minWidth: '170px' }}
                   value={selectedTicket.status}
                   onChange={(e) => handleStatusChange(selectedTicket.id, e.target.value)}
-                >
-                  <option value="open">Open (Unassigned)</option>
-                  <option value="assigned">Assigned</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="resolved">Resolved</option>
-                  <option value="closed">Closed</option>
-                </select>
+                  options={[
+                    { value: 'open', label: 'Open (Unassigned)' },
+                    { value: 'assigned', label: 'Assigned' },
+                    { value: 'in_progress', label: 'In Progress' },
+                    { value: 'resolved', label: 'Resolved' },
+                    { value: 'closed', label: 'Closed' },
+                  ]}
+                />
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                 <span className="form-label" style={{ margin: 0 }}>Assignee:</span>
-                <select
-                  className="form-select"
-                  style={{ width: 'auto', minWidth: '180px', padding: '0.4rem 2rem 0.4rem 0.8rem' }}
+                <CustomSelect
+                  style={{ width: 'auto', minWidth: '220px' }}
                   value={selectedTicket.assignments?.[0]?.engineer_id || ''}
                   onChange={(e) => handleAssignEngineer(selectedTicket.id, e.target.value)}
-                >
-                  <option value="">Unassigned</option>
-                  {engineers.map((eng) => (
-                    <option key={eng.id} value={eng.id}>
-                      {eng.name} (Tier {eng.tier}) {eng.is_on_call ? '— ON CALL' : ''} ({eng.active_tickets_count || 0} active)
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: 'Unassigned' },
+                    ...engineers.map((eng) => ({
+                      value: eng.id,
+                      label: `${eng.name} (Tier ${eng.tier})${eng.is_on_call ? ' — ON CALL' : ''} (${eng.active_tickets_count || 0} active)`,
+                    })),
+                  ]}
+                />
               </div>
 
               {/* Quick Workflow Buttons */}
@@ -531,32 +531,31 @@ export const TicketsPage = () => {
 
         <div className="form-group">
           <label className="form-label">Priority Level</label>
-          <select
-            className="form-select"
+          <CustomSelect
             value={createModal.priority}
             onChange={(e) => setCreateModal((prev) => ({ ...prev, priority: e.target.value }))}
-          >
-            <option value="P1">P1 — Critical Outage (10m SLA)</option>
-            <option value="P2">P2 — Major Degradation (20m SLA)</option>
-            <option value="P3">P3 — Moderate / Normal (60m SLA)</option>
-            <option value="P4">P4 — Low Severity / Maintenance</option>
-          </select>
+            options={[
+              { value: 'P1', label: 'P1 — Critical Outage (10m SLA)' },
+              { value: 'P2', label: 'P2 — Major Degradation (20m SLA)' },
+              { value: 'P3', label: 'P3 — Moderate / Normal (60m SLA)' },
+              { value: 'P4', label: 'P4 — Low Severity / Maintenance' },
+            ]}
+          />
         </div>
 
         <div className="form-group">
           <label className="form-label">Assign Engineer (Optional)</label>
-          <select
-            className="form-select"
+          <CustomSelect
             value={createModal.engineer_id}
             onChange={(e) => setCreateModal((prev) => ({ ...prev, engineer_id: e.target.value }))}
-          >
-            <option value="">Auto-dispatch or unassigned</option>
-            {engineers.map((eng) => (
-              <option key={eng.id} value={eng.id}>
-                {eng.name} (Tier {eng.tier}) {eng.is_on_call ? '— ON CALL' : ''}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: 'Auto-dispatch or unassigned' },
+              ...engineers.map((eng) => ({
+                value: eng.id,
+                label: `${eng.name} (Tier ${eng.tier})${eng.is_on_call ? ' — ON CALL' : ''}`,
+              })),
+            ]}
+          />
         </div>
 
         <div className="form-group">

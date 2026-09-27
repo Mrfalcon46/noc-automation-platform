@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { engineersApi, authApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Modal } from '../components/Modal';
+import { CustomSelect } from '../components/CustomSelect';
 import { useToast } from '../context/ToastContext';
 import {
   Users,
@@ -442,28 +443,28 @@ export const EngineersPage = () => {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
               <div className="form-group">
                 <label className="form-label">SLA Tier</label>
-                <select
-                  className="form-select"
+                <CustomSelect
                   value={newEngineer.tier}
-                  onChange={(e) => setNewEngineer((prev) => ({ ...prev, tier: e.target.value }))}
-                >
-                  <option value={1}>Tier 1 (Frontline Triage)</option>
-                  <option value={2}>Tier 2 (SLA Escalation Target)</option>
-                  <option value={3}>Tier 3 (Principal / Architect)</option>
-                </select>
+                  onChange={(e) => setNewEngineer((prev) => ({ ...prev, tier: Number(e.target.value) }))}
+                  options={[
+                    { value: 1, label: 'Tier 1 (Frontline Triage)' },
+                    { value: 2, label: 'Tier 2 (SLA Escalation Target)' },
+                    { value: 3, label: 'Tier 3 (Principal / Architect)' },
+                  ]}
+                />
               </div>
 
               <div className="form-group">
                 <label className="form-label">Portal Access Role</label>
-                <select
-                  className="form-select"
+                <CustomSelect
                   value={newEngineer.role}
                   onChange={(e) => setNewEngineer((prev) => ({ ...prev, role: e.target.value }))}
-                >
-                  <option value="engineer">Engineer</option>
-                  <option value="admin">Administrator</option>
-                  <option value="viewer">Viewer</option>
-                </select>
+                  options={[
+                    { value: 'engineer', label: 'Engineer' },
+                    { value: 'admin', label: 'Administrator' },
+                    { value: 'viewer', label: 'Viewer' },
+                  ]}
+                />
               </div>
             </div>
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { alertsApi, ticketsApi } from '../api/client';
 import { AlertBadge } from '../components/AlertBadge';
 import { Modal } from '../components/Modal';
+import { CustomSelect } from '../components/CustomSelect';
 import { useToast } from '../context/ToastContext';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -321,16 +322,16 @@ export const AlertsPage = () => {
       >
         <div className="form-group">
           <label className="form-label">Priority Level</label>
-          <select
-            className="form-select"
+          <CustomSelect
             value={ticketModal.priority}
             onChange={(e) => setTicketModal((prev) => ({ ...prev, priority: e.target.value }))}
-          >
-            <option value="P1">P1 — Critical Outage (10m SLA)</option>
-            <option value="P2">P2 — Major Degradation (20m SLA)</option>
-            <option value="P3">P3 — Moderate / Normal (60m SLA)</option>
-            <option value="P4">P4 — Low Severity Maintenance</option>
-          </select>
+            options={[
+              { value: 'P1', label: 'P1 — Critical Outage (10m SLA)' },
+              { value: 'P2', label: 'P2 — Major Degradation (20m SLA)' },
+              { value: 'P3', label: 'P3 — Moderate / Normal (60m SLA)' },
+              { value: 'P4', label: 'P4 — Low Severity Maintenance' },
+            ]}
+          />
         </div>
 
         <div className="form-group">

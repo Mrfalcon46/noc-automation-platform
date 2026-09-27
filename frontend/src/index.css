@@ -1275,16 +1275,36 @@ select option, .form-select option, .select option {
   to { opacity: 1; transform: scale(1); }
 }
 
-@keyframes slideInRight {
-  from { opacity: 0; transform: translateX(20px); }
-  to { opacity: 1; transform: translateX(0); }
+@keyframes fadeInScale {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
-.animate-spin {
-  animation: spin 1s linear infinite;
+/* ── Custom Dropdown Menu Theme Styles ──────────────────────────── */
+.custom-select-container {
+  position: relative;
+  user-select: none;
 }
 
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+.custom-select-trigger:hover:not(.disabled) {
+  border-color: var(--primary) !important;
+  background-color: rgba(26, 86, 219, 0.02) !important;
 }
+
+.custom-select-dropdown::-webkit-scrollbar {
+  width: 5px;
+}
+.custom-select-dropdown::-webkit-scrollbar-thumb {
+  background: var(--border-card);
+  border-radius: 4px;
+}
+.custom-select-dropdown::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+

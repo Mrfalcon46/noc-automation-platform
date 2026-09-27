@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { devicesApi, templatesApi, configJobsApi } from '../api/client';
 import { LiveTerminal } from '../components/LiveTerminal';
+import { CustomSelect } from '../components/CustomSelect';
 import {
   Terminal,
   CheckCircle,
@@ -651,14 +652,14 @@ export const ConfigWizardPage = () => {
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Port Mode</label>
-                      <select
-                        className="select"
+                      <CustomSelect
                         value={vlanData.mode}
                         onChange={(e) => setVlanData({ ...vlanData, mode: e.target.value })}
-                      >
-                        <option value="access">Access (Single VLAN Endpoint)</option>
-                        <option value="trunk">Trunk (Tagged Uplink)</option>
-                      </select>
+                        options={[
+                          { value: 'access', label: 'Access (Single VLAN Endpoint)' },
+                          { value: 'trunk', label: 'Trunk (Tagged Uplink)' },
+                        ]}
+                      />
                     </div>
                     {vlanData.mode === 'trunk' && (
                       <div style={{ gridColumn: '1 / -1' }}>
@@ -696,26 +697,26 @@ export const ConfigWizardPage = () => {
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Administrative State</label>
-                      <select
-                        className="select"
+                      <CustomSelect
                         value={interfaceData.admin_state}
                         onChange={(e) => setInterfaceData({ ...interfaceData, admin_state: e.target.value })}
-                      >
-                        <option value="no shutdown">Enabled (no shutdown)</option>
-                        <option value="shutdown">Disabled (shutdown)</option>
-                      </select>
+                        options={[
+                          { value: 'no shutdown', label: 'Enabled (no shutdown)' },
+                          { value: 'shutdown', label: 'Disabled (shutdown)' },
+                        ]}
+                      />
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Speed / Duplex</label>
-                      <select
-                        className="select"
+                      <CustomSelect
                         value={interfaceData.speed}
                         onChange={(e) => setInterfaceData({ ...interfaceData, speed: e.target.value })}
-                      >
-                        <option value="auto">Auto Negotiation</option>
-                        <option value="1000">1 Gbps Full Duplex</option>
-                        <option value="10000">10 Gbps Full Duplex</option>
-                      </select>
+                        options={[
+                          { value: 'auto', label: 'Auto Negotiation' },
+                          { value: '1000', label: '1 Gbps Full Duplex' },
+                          { value: '10000', label: '10 Gbps Full Duplex' },
+                        ]}
+                      />
                     </div>
                   </div>
                 )}
@@ -775,27 +776,27 @@ export const ConfigWizardPage = () => {
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Action</label>
-                      <select
-                        className="select"
+                      <CustomSelect
                         value={aclData.action}
                         onChange={(e) => setAclData({ ...aclData, action: e.target.value })}
-                      >
-                        <option value="permit">Permit (Allow Traffic)</option>
-                        <option value="deny">Deny (Block Traffic)</option>
-                      </select>
+                        options={[
+                          { value: 'permit', label: 'Permit (Allow Traffic)' },
+                          { value: 'deny', label: 'Deny (Block Traffic)' },
+                        ]}
+                      />
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Protocol</label>
-                      <select
-                        className="select"
+                      <CustomSelect
                         value={aclData.protocol}
                         onChange={(e) => setAclData({ ...aclData, protocol: e.target.value })}
-                      >
-                        <option value="ip">IP (All IP Traffic)</option>
-                        <option value="tcp">TCP</option>
-                        <option value="udp">UDP</option>
-                        <option value="icmp">ICMP (Ping)</option>
-                      </select>
+                        options={[
+                          { value: 'ip', label: 'IP (All IP Traffic)' },
+                          { value: 'tcp', label: 'TCP' },
+                          { value: 'udp', label: 'UDP' },
+                          { value: 'icmp', label: 'ICMP (Ping)' },
+                        ]}
+                      />
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Destination Port (Optional)</label>
@@ -925,20 +926,18 @@ export const ConfigWizardPage = () => {
                 <label style={{ fontSize: '0.875rem', fontWeight: '600', color: 'var(--text-main)', display: 'block', marginBottom: '6px' }}>
                   Select Template
                 </label>
-                <select
-                  className="select"
+                <CustomSelect
                   value={selectedTemplateId}
                   onChange={(e) => {
                     setSelectedTemplateId(e.target.value);
                     setTemplateVariables({});
                   }}
-                >
-                  {templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.vendor}) — {t.description}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Select template..."
+                  options={templates.map((t) => ({
+                    value: t.id,
+                    label: `${t.name} (${t.vendor}) — ${t.description}`,
+                  }))}
+                />
               </div>
 
               {/* Dynamic Variables Form */}

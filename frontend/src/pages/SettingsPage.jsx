@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { notificationsApi, ticketsApi, engineersApi } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { CustomSelect } from '../components/CustomSelect';
 import {
   Settings,
   Mail,
@@ -364,21 +365,22 @@ export const SettingsPage = () => {
             <form onSubmit={handleManualDispatch}>
               <div className="form-group">
                 <label className="form-label">Select Active Ticket</label>
-                <select
-                  className="form-select"
+                <CustomSelect
                   value={selectedTicketId}
                   onChange={(e) => setSelectedTicketId(e.target.value)}
-                >
-                  {activeTickets.length === 0 ? (
-                    <option value="">No open incident tickets</option>
-                  ) : (
-                    activeTickets.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.ticket_number} — {t.title} ({t.priority})
-                      </option>
-                    ))
-                  )}
-                </select>
+                  placeholder={activeTickets.length === 0 ? 'No open incident tickets' : 'Choose incident ticket...'}
+                  options={
+                    activeTickets.length === 0
+                      ? [{ value: '', label: 'No open incident tickets', disabled: true }]
+                      : [
+                          { value: '', label: 'Select ticket to dispatch...' },
+                          ...activeTickets.map((t) => ({
+                            value: t.id,
+                            label: `${t.ticket_number} — ${t.title} (${t.priority})`,
+                          })),
+                        ]
+                  }
+                />
               </div>
 
               <button type="submit" className="btn btn-secondary" disabled={dispatching || !selectedTicketId}>
