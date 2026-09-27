@@ -936,7 +936,7 @@ body {
   margin-bottom: 0.4rem;
 }
 
-.form-input, .form-select, .form-textarea {
+.form-input, .form-textarea, .input, .textarea {
   width: 100%;
   background: #ffffff;
   border: 1px solid var(--border-card);
@@ -948,13 +948,59 @@ body {
   transition: all 0.15s ease;
 }
 
-.form-input:focus, .form-select:focus, .form-textarea:focus {
+.form-input:focus, .form-textarea:focus, .input:focus, .textarea:focus {
   outline: none;
   border-color: var(--border-focus);
   box-shadow: 0 0 0 3px rgba(0, 102, 153, 0.12);
 }
 
-.form-textarea {
+/* ── Transparent Dropdowns & Select Controls with Rounded Corners ─ */
+select, .form-select, .select {
+  width: 100%;
+  background-color: transparent !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23006699' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 0.75rem center !important;
+  background-size: 14px !important;
+  border: 1px solid var(--border-card);
+  border-radius: 8px !important;
+  padding: 0.55rem 2.2rem 0.55rem 0.85rem;
+  color: var(--text-main);
+  font-size: 0.875rem;
+  font-family: var(--font-sans);
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+select:hover, .form-select:hover, .select:hover {
+  border-color: var(--border-focus);
+  background-color: rgba(0, 102, 153, 0.04) !important;
+}
+
+select:focus, .form-select:focus, .select:focus {
+  outline: none;
+  border-color: var(--border-focus);
+  background-color: transparent !important;
+  box-shadow: 0 0 0 3px rgba(0, 102, 153, 0.14);
+}
+
+select:disabled, .form-select:disabled, .select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  background-color: rgba(0, 0, 0, 0.03) !important;
+}
+
+select option, .form-select option, .select option {
+  background-color: #ffffff;
+  color: #162d4a;
+  padding: 0.6rem 0.85rem;
+  font-family: var(--font-sans);
+}
+
+.form-textarea, .textarea {
   min-height: 100px;
   resize: vertical;
 }

@@ -360,7 +360,7 @@ export const TicketsPage = () => {
                 <span className="form-label" style={{ margin: 0 }}>Status:</span>
                 <select
                   className="form-select"
-                  style={{ width: 'auto', padding: '0.35rem 0.65rem' }}
+                  style={{ width: 'auto', minWidth: '160px', padding: '0.4rem 2rem 0.4rem 0.8rem' }}
                   value={selectedTicket.status}
                   onChange={(e) => handleStatusChange(selectedTicket.id, e.target.value)}
                 >
@@ -376,7 +376,7 @@ export const TicketsPage = () => {
                 <span className="form-label" style={{ margin: 0 }}>Assignee:</span>
                 <select
                   className="form-select"
-                  style={{ width: 'auto', padding: '0.35rem 0.65rem' }}
+                  style={{ width: 'auto', minWidth: '180px', padding: '0.4rem 2rem 0.4rem 0.8rem' }}
                   value={selectedTicket.assignments?.[0]?.engineer_id || ''}
                   onChange={(e) => handleAssignEngineer(selectedTicket.id, e.target.value)}
                 >

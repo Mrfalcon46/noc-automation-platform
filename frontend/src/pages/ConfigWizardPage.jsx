@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
 import { devicesApi, templatesApi, configJobsApi } from '../api/client';
 import { LiveTerminal } from '../components/LiveTerminal';
 import {
@@ -16,13 +17,18 @@ import {
   Type,
   Sliders,
   Sparkles,
+  Server,
 } from 'lucide-react';
 
 export const ConfigWizardPage = () => {
-  const [currentStep, setCurrentStep] = useState(1);
+  const [searchParams] = useSearchParams();
+  const targetIdParam = searchParams.get('target') || searchParams.get('device_id') || searchParams.get('id');
+  const singleTargetId = targetIdParam ? Number(targetIdParam) : null;
+
+  const [currentStep, setCurrentStep] = useState(singleTargetId ? 2 : 1);
   const [devices, setDevices] = useState([]);
   const [templates, setTemplates] = useState([]);
-  const [selectedDeviceIds, setSelectedDeviceIds] = useState([]);
+  const [selectedDeviceIds, setSelectedDeviceIds] = useState(singleTargetId ? [singleTargetId] : []);
   const pollIntervalRef = useRef(null);
 
   useEffect(() => {
@@ -82,7 +88,13 @@ export const ConfigWizardPage = () => {
   });
 
   useEffect(() => {
-    devicesApi.list().then((res) => setDevices(Array.isArray(res.data) ? res.data : (res.data?.items || [])));
+    devicesApi.list().then((res) => {
+      const list = Array.isArray(res.data) ? res.data : (res.data?.items || []);
+      setDevices(list);
+      if (singleTargetId) {
+        setSelectedDeviceIds([singleTargetId]);
+      }
+    });
     templatesApi.list().then((res) => {
       const tmpls = Array.isArray(res.data) ? res.data : (res.data?.items || []);
       setTemplates(tmpls);
@@ -90,7 +102,12 @@ export const ConfigWizardPage = () => {
         setSelectedTemplateId(tmpls[0].id);
       }
     });
-  }, []);
+  }, [singleTargetId]);
+
+  const singleTargetDevice = singleTargetId
+    ? devices.find((d) => d.id === singleTargetId)
+    : (selectedDeviceIds.length === 1 ? devices.find((d) => d.id === selectedDeviceIds[0]) : null);
+  const isSingleDeviceMode = Boolean(singleTargetId && singleTargetDevice && selectedDeviceIds.length === 1);
 
   const toggleSelectDevice = (id) => {
     setSelectedDeviceIds((prev) =>
@@ -339,15 +356,87 @@ export const ConfigWizardPage = () => {
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Configuration Push Wizard</h1>
-          <p className="page-subtitle">Multi-vendor Jinja2 template deployment and transactional execution</p>
+          <h1 className="page-title">
+            {isSingleDeviceMode ? `Switch Configuration — ${singleTargetDevice.hostname}` : 'Configuration Push Wizard'}
+          </h1>
+          <p className="page-subtitle">
+            {isSingleDeviceMode
+              ? `Targeted single-switch provisioning for ${singleTargetDevice.hostname} (${singleTargetDevice.ip_address}) • ${singleTargetDevice.vendor?.replace('_', ' ').toUpperCase()}`
+              : 'Multi-vendor Jinja2 template deployment and transactional execution'}
+          </p>
         </div>
+        {isSingleDeviceMode && (
+          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+            <Link to="/devices" className="btn btn-secondary" title="Return to Device Inventory">
+              <ArrowLeft size={15} />
+              <span>Device Inventory</span>
+            </Link>
+            <Link to="/config-wizard" className="btn btn-secondary" title="Switch to Multi-Device Bulk Push Mode">
+              <span>Bulk Mode</span>
+            </Link>
+          </div>
+        )}
       </div>
+
+      {/* ── Single Device Context Indicator ─────────────────────────── */}
+      {isSingleDeviceMode && singleTargetDevice && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0.85rem 1.25rem',
+            marginBottom: '1.25rem',
+            borderRadius: '8px',
+            background: 'rgba(0, 102, 153, 0.08)',
+            border: '1px solid rgba(0, 102, 153, 0.25)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+            <div
+              style={{
+                width: '36px',
+                height: '36px',
+                borderRadius: '50%',
+                background: 'var(--primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#ffffff',
+                flexShrink: 0,
+              }}
+            >
+              <Server size={18} />
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--primary)' }}>
+                Target Switch: {singleTargetDevice.hostname} ({singleTargetDevice.ip_address})
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                Vendor Driver: <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{singleTargetDevice.vendor?.replace('_', ' ')}</span> • Single Device Target Locked
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setCurrentStep(1)}
+              title="Change target switch"
+            >
+              <span>Change Target</span>
+            </button>
+            <Link to="/config-wizard" className="btn btn-secondary btn-sm" title="Switch to Multi-Device Bulk Mode">
+              <span>Switch to Bulk Mode</span>
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* ── Progress Step Bar ────────────────────────────────────────── */}
       <div className="wizard-steps card" style={{ padding: '1rem 2rem', marginBottom: '1.5rem' }}>
         {[
-          { num: 1, label: 'Target Switches' },
+          { num: 1, label: isSingleDeviceMode ? 'Target Switch' : 'Target Switches' },
           { num: 2, label: 'Configuration & Parameters' },
           { num: 3, label: 'Diff & Safety Review' },
           { num: 4, label: 'Execution & Live Stream' },
@@ -364,14 +453,25 @@ export const ConfigWizardPage = () => {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <div>
-              <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)', marginBottom: '4px' }}>Step 1: Select Target Network Switches</h3>
+              <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)', marginBottom: '4px' }}>
+                {isSingleDeviceMode ? `Step 1: Target Switch (${singleTargetDevice?.hostname || '1 Selected'})` : 'Step 1: Select Target Network Switches'}
+              </h3>
               <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-                Select one or more switches to receive this configuration. Changes are locked per-device via Redis to prevent concurrent collisions.
+                {isSingleDeviceMode
+                  ? `Configuring single switch ${singleTargetDevice?.hostname}. You can change the target or select more switches for bulk execution.`
+                  : 'Select one or more switches to receive this configuration. Changes are locked per-device via Redis to prevent concurrent collisions.'}
               </p>
             </div>
-            <button className="btn btn-secondary" onClick={handleSelectAllDevices}>
-              {selectedDeviceIds.length === devices.length ? 'Deselect All' : 'Select All Switches'}
-            </button>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              {isSingleDeviceMode && (
+                <Link to="/config-wizard" className="btn btn-secondary">
+                  Switch to Bulk Mode
+                </Link>
+              )}
+              <button className="btn btn-secondary" onClick={handleSelectAllDevices}>
+                {selectedDeviceIds.length === devices.length ? 'Deselect All' : 'Select All Switches'}
+              </button>
+            </div>
           </div>
 
           <div style={{ maxHeight: '420px', overflowY: 'auto', marginBottom: '1.5rem', border: '1px solid var(--border-subtle)', borderRadius: 'var(--radius-md)' }}>
@@ -422,7 +522,7 @@ export const ConfigWizardPage = () => {
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
-              {selectedDeviceIds.length} switch(es) selected
+              {selectedDeviceIds.length} switch(es) selected {isSingleDeviceMode && singleTargetDevice ? `(${singleTargetDevice.hostname})` : ''}
             </span>
             <button
               className="btn btn-primary"
@@ -441,9 +541,13 @@ export const ConfigWizardPage = () => {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.25rem' }}>
             <div>
-              <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)', marginBottom: '4px' }}>Step 2: Choose Configuration Method</h3>
+              <h3 style={{ fontSize: '1.2rem', color: 'var(--text-main)', marginBottom: '4px' }}>
+                {isSingleDeviceMode && singleTargetDevice ? `Step 2: Configure ${singleTargetDevice.hostname}` : 'Step 2: Choose Configuration Method'}
+              </h3>
               <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-                Use our guided form builder for fast, mistake-free provisioning, or switch to raw commands for custom scripts.
+                {isSingleDeviceMode && singleTargetDevice
+                  ? `Targeting single switch ${singleTargetDevice.hostname} (${singleTargetDevice.ip_address}). Use guided form builder or raw commands.`
+                  : 'Use our guided form builder for fast, mistake-free provisioning, or switch to raw commands for custom scripts.'}
               </p>
             </div>
 
