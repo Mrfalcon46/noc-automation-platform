@@ -84,6 +84,29 @@ class ConfigJobCreate(BaseModel):
     raw_commands: str | None = None
     device_ids: list[int] = Field(..., min_length=1)
     variables: dict | None = Field(default_factory=dict)
+    stop_on_failure: bool = False
+
+
+class ConfigDiffPreviewRequest(BaseModel):
+    device_id: int
+    template_id: int | None = None
+    raw_commands: str | None = None
+    variables: dict = Field(default_factory=dict)
+
+
+class ConfigDiffPreviewResponse(BaseModel):
+    device_id: int
+    hostname: str
+    baseline_source: str  # "latest_backup", "clean_state"
+    candidate_config: str
+    diff: str
+
+
+class ConfigRollbackResponse(BaseModel):
+    message: str
+    rollback_job_id: str
+    target_device_id: int
+    backup_id: int
 
 
 class ConfigJobResponse(BaseModel):

@@ -47,6 +47,11 @@ export const ConfigWizardPage = () => {
   const [previewErrors, setPreviewErrors] = useState([]);
   const [activeJob, setActiveJob] = useState(null);
   const [isExecuting, setIsExecuting] = useState(false);
+  const [stopOnFailure, setStopOnFailure] = useState(true);
+  const [previewTab, setPreviewTab] = useState('commands'); // 'commands' or 'diff'
+  const [diffText, setDiffText] = useState('');
+  const [loadingDiff, setLoadingDiff] = useState(false);
+  const [rollbackLoading, setRollbackLoading] = useState(false);
 
   // ── Guided Feature Builder State ────────────────────────────────
   const [guidedFeature, setGuidedFeature] = useState('vlan');
@@ -245,6 +250,46 @@ export const ConfigWizardPage = () => {
     }
   };
 
+  // Pre-Flight: Calculate Visual Diff vs Latest Baseline
+  const handleFetchDiff = async () => {
+    if (!selectedDeviceIds || selectedDeviceIds.length === 0) return;
+    setLoadingDiff(true);
+    setPreviewTab('diff');
+    try {
+      const payload = {
+        device_id: selectedDeviceIds[0],
+        template_id: configMode === 'template' ? Number(selectedTemplateId) : null,
+        raw_commands: configMode === 'guided' ? previewConfig : (configMode === 'raw' ? rawCommands : null),
+        variables: configMode === 'template' ? templateVariables : {},
+      };
+      const res = await configJobsApi.previewDiff(payload);
+      setDiffText(res.data?.diff || '! No diff changes detected between baseline and candidate config.');
+    } catch (err) {
+      setDiffText(`! Error calculating diff: ${err.response?.data?.detail || err.message}`);
+    } finally {
+      setLoadingDiff(false);
+    }
+  };
+
+  // 1-Click Rollback Handler
+  const handleRollback = async (backupId) => {
+    if (!backupId) return;
+    if (!window.confirm('Restore switch to this pre-change configuration backup?')) return;
+    setRollbackLoading(true);
+    try {
+      const res = await configJobsApi.rollback(backupId);
+      alert(res.data?.message || 'Rollback job initiated.');
+      if (res.data?.rollback_job_id) {
+        const pollRes = await configJobsApi.get(res.data.rollback_job_id);
+        setActiveJob(pollRes.data);
+      }
+    } catch (err) {
+      alert('Rollback request failed: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setRollbackLoading(false);
+    }
+  };
+
   // Step 4: Execute Job
   const handleExecuteJob = async () => {
     setIsExecuting(true);
@@ -255,6 +300,7 @@ export const ConfigWizardPage = () => {
         template_id: configMode === 'template' ? Number(selectedTemplateId) : null,
         raw_commands: configMode === 'guided' ? previewConfig : (configMode === 'raw' ? rawCommands : null),
         variables: configMode === 'template' ? templateVariables : {},
+        stop_on_failure: stopOnFailure,
         dry_run: false,
       };
       const res = await configJobsApi.submit(payload);
@@ -1031,8 +1077,52 @@ export const ConfigWizardPage = () => {
             </div>
           )}
 
+          {/* Tab Selector between Rendered Commands and Unified Diff */}
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '1rem' }}>
+            <button
+              type="button"
+              className={`btn ${previewTab === 'commands' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setPreviewTab('commands')}
+              style={{ padding: '0.4rem 0.85rem', fontSize: '0.85rem' }}
+            >
+              <Terminal size={14} /> Rendered Commands
+            </button>
+            <button
+              type="button"
+              className={`btn ${previewTab === 'diff' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={handleFetchDiff}
+              style={{ padding: '0.4rem 0.85rem', fontSize: '0.85rem' }}
+              disabled={loadingDiff}
+            >
+              <Sliders size={14} /> {loadingDiff ? 'Calculating Diff...' : 'Visual Unified Diff (vs Baseline)'}
+            </button>
+          </div>
+
           <div style={{ marginBottom: '1.5rem' }}>
-            <LiveTerminal output={previewConfig} title="Rendered Configuration Commands" />
+            {previewTab === 'commands' ? (
+              <LiveTerminal output={previewConfig} title="Rendered Configuration Commands" />
+            ) : (
+              <LiveTerminal
+                output={diffText || 'Click "Visual Unified Diff" to compare against device running-config snapshot.'}
+                title="Unified Diff Preview (+ Addition, - Removal)"
+              />
+            )}
+          </div>
+
+          {/* Blast Radius Circuit Breaker Toggle */}
+          <div style={{ background: 'var(--bg-card-hover)', border: '1px solid var(--border-card)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontWeight: 500, color: 'var(--text-main)', fontSize: '0.9rem' }}>
+              <input
+                type="checkbox"
+                checked={stopOnFailure}
+                onChange={(e) => setStopOnFailure(e.target.checked)}
+                style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: 'var(--primary)' }}
+              />
+              <span><strong>Stop batch on first switch failure</strong> (Canary / Blast Radius Circuit Breaker)</span>
+            </label>
+            <p style={{ margin: '4px 0 0 26px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              If any target switch reports an error, subsequent switches in this batch are automatically aborted to prevent propagating faulty syntax across the network.
+            </p>
           </div>
 
           <div style={{ background: 'var(--primary-light)', border: '1px solid var(--border-card)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.85rem' }}>
@@ -1042,7 +1132,7 @@ export const ConfigWizardPage = () => {
             <p style={{ color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
               • SSH Pre-change running-config backup saved to database.<br />
               • Atomic per-device Redis distributed locks will prevent multi-operator collisions.<br />
-              • Automatic rollback scheduled if syntax error occurs.
+              • Real-time syntax error scanner active (% Invalid input / Incomplete command).
             </p>
           </div>
 
@@ -1085,6 +1175,66 @@ export const ConfigWizardPage = () => {
               title={`Live Job Output — ID: ${activeJob?.job_id || 'Queued'}`}
             />
           </div>
+
+          {/* Per-Device Result Cards with 1-Click Rollback */}
+          {activeJob?.results && activeJob.results.length > 0 && (
+            <div style={{ marginBottom: '1.5rem' }}>
+              <h4 style={{ fontSize: '1rem', color: 'var(--text-main)', marginBottom: '0.75rem' }}>
+                Target Devices & Rollback Controls
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {activeJob.results.map((res) => {
+                  const targetDev = devices.find((d) => d.id === res.device_id);
+                  const isFail = res.status === 'failed';
+                  const isSuccess = res.status === 'success';
+                  return (
+                    <div
+                      key={res.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '0.75rem 1rem',
+                        background: 'var(--bg-card-hover)',
+                        border: '1px solid var(--border-card)',
+                        borderRadius: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <span className={`badge ${isSuccess ? 'badge-ok' : (isFail ? 'badge-crit' : 'badge-warn')}`}>
+                          {res.status.toUpperCase()}
+                        </span>
+                        <strong style={{ color: 'var(--text-main)' }}>{targetDev?.hostname || `Device #${res.device_id}`}</strong>
+                        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{targetDev?.ip_address}</span>
+                        {res.execution_duration_ms > 0 && (
+                          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>({res.execution_duration_ms}ms)</span>
+                        )}
+                        {res.error_message && (
+                          <span style={{ fontSize: '0.8rem', color: 'var(--status-critical)' }}>— {res.error_message}</span>
+                        )}
+                      </div>
+                      {res.backup_id && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => handleRollback(res.backup_id)}
+                          disabled={rollbackLoading}
+                          style={{
+                            padding: '0.35rem 0.75rem',
+                            fontSize: '0.8rem',
+                            color: 'var(--status-warning)',
+                            borderColor: 'var(--status-warning-border)',
+                          }}
+                        >
+                          ↺ 1-Click Rollback
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {activeJob?.status === 'completed' && (
             <div style={{ background: 'var(--status-ok-bg)', border: '1px solid var(--status-ok-border)', padding: '1rem', borderRadius: '8px', color: 'var(--status-ok)', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>

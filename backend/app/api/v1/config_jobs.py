@@ -17,12 +17,17 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigTemplate
+from app.models.device import Device
 from app.models.user import User, UserRole
 from app.schemas.config_job import (
     ConfigBackupResponse,
+    ConfigDiffPreviewRequest,
+    ConfigDiffPreviewResponse,
     ConfigJobCreate,
     ConfigJobResponse,
+    ConfigRollbackResponse,
 )
+from app.services.template_engine import TemplateEngine
 from app.tasks.config_tasks import execute_config_job_task
 
 router = APIRouter()
@@ -83,11 +88,15 @@ async def submit_config_job(
 
     job_uuid = str(uuid.uuid4())
 
+    merged_vars = dict(payload.variables or {})
+    if payload.stop_on_failure:
+        merged_vars["_stop_on_failure"] = True
+
     job = ConfigJob(
         job_id=job_uuid,
         template_id=payload.template_id,
         raw_commands=payload.raw_commands,
-        variables=payload.variables,
+        variables=merged_vars,
         status="pending",
         total_devices=len(payload.device_ids),
         created_by_id=current_user.id,
@@ -160,3 +169,97 @@ async def list_device_backups(
     )
     result = await db.execute(query)
     return result.scalars().all()
+
+
+@router.post("/backups/{backup_id}/rollback", response_model=ConfigRollbackResponse, status_code=status.HTTP_202_ACCEPTED)
+async def rollback_from_backup(
+    backup_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """
+    1-Click Automated Rollback (Contract C10).
+    Re-applies the pre-change running-config snapshot back to the switch via Celery.
+    """
+    backup = await db.scalar(select(ConfigBackup).where(ConfigBackup.id == backup_id))
+    if not backup:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup snapshot not found")
+
+    device = await db.scalar(select(Device).where(Device.id == backup.device_id))
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Target device {backup.device_id} not found")
+
+    job_uuid = str(uuid.uuid4())
+    rollback_job = ConfigJob(
+        job_id=job_uuid,
+        template_id=None,
+        raw_commands=backup.config_text,
+        variables={"_is_rollback": True, "_source_backup_id": backup.id},
+        status="pending",
+        total_devices=1,
+        created_by_id=current_user.id,
+    )
+    db.add(rollback_job)
+    await db.commit()
+
+    execute_config_job_task.delay(job_uuid, [device.id])
+
+    return ConfigRollbackResponse(
+        message=f"Rollback job dispatched for {device.hostname} restoring backup #{backup.id}",
+        rollback_job_id=job_uuid,
+        target_device_id=device.id,
+        backup_id=backup.id,
+    )
+
+
+@router.post("/preview-diff", response_model=ConfigDiffPreviewResponse)
+async def preview_config_diff(
+    payload: ConfigDiffPreviewRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """
+    Generate unified visual diff between switch's latest baseline snapshot and candidate config.
+    """
+    device = await db.scalar(select(Device).where(Device.id == payload.device_id))
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target device not found")
+
+    template_engine = TemplateEngine()
+    candidate_config = ""
+    if payload.template_id:
+        tmpl = await db.scalar(select(ConfigTemplate).where(ConfigTemplate.id == payload.template_id))
+        if not tmpl:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+        try:
+            candidate_config = template_engine.render(tmpl.content, payload.variables)
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Template render error: {exc}")
+    else:
+        candidate_config = (payload.raw_commands or "").strip() + "\n"
+
+    # Find latest backup baseline for comparison
+    latest_backup = await db.scalar(
+        select(ConfigBackup)
+        .where(ConfigBackup.device_id == device.id)
+        .order_by(ConfigBackup.created_at.desc())
+        .limit(1)
+    )
+
+    baseline_source = "latest_backup" if latest_backup else "clean_baseline"
+    baseline_text = latest_backup.config_text if latest_backup else f"! No previous snapshot found for {device.hostname}\n"
+
+    diff = TemplateEngine.generate_diff(
+        baseline_config=baseline_text,
+        candidate_config=candidate_config,
+        from_file=f"{device.hostname} (current running-config)",
+        to_file=f"{device.hostname} (candidate config)",
+    )
+
+    return ConfigDiffPreviewResponse(
+        device_id=device.id,
+        hostname=device.hostname,
+        baseline_source=baseline_source,
+        candidate_config=candidate_config,
+        diff=diff,
+    )

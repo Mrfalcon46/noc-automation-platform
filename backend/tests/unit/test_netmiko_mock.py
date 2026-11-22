@@ -55,3 +55,36 @@ def test_push_configuration_aborts_when_device_locked():
         result = driver.push_configuration(device, ["no shutdown"])
         assert result["status"] == "failed"
         assert "locked by another active operation" in result["error"]
+
+
+def test_push_configuration_fails_on_cli_syntax_error():
+    """Verify that Cisco-style '% Invalid input' rejects the push and marks failed."""
+    driver = NetmikoDriver()
+    device = Device(
+        id=102,
+        hostname="sw-edge-02",
+        ip_address="192.168.1.102",
+        vendor="cisco_ios",
+    )
+
+    mock_connect_instance = MagicMock()
+    mock_connect_instance.send_command.return_value = "hostname sw-edge-02\n"
+    # CLI reports invalid command syntax
+    mock_connect_instance.send_config_set.return_value = "vlan 99999\n% Invalid input detected at '^' marker.\n"
+
+    with (
+        patch("app.services.netmiko_driver.ConnectHandler") as mock_connect,
+        patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
+        patch("app.services.netmiko_driver.sync_release_device_lock"),
+    ):
+        mock_connect.return_value.__enter__.return_value = mock_connect_instance
+
+        result = driver.push_configuration(
+            device=device,
+            config_commands=["vlan 99999"],
+        )
+
+        assert result["status"] == "failed"
+        assert "syntax/execution error" in result["error"]
+        assert "% Invalid input detected" in result["error"]
+        mock_connect_instance.save_config.assert_not_called()

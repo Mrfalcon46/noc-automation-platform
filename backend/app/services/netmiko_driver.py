@@ -9,6 +9,7 @@ Implements:
   - Execution duration timing and error classification
 """
 
+import re
 import time
 from typing import Any
 
@@ -52,6 +53,22 @@ RUNNING_CONFIG_COMMANDS = {
     "linux": "show running-config",
     "frr": "vtysh -c 'show running-config'",
 }
+
+# Regex patterns matching CLI syntax errors or execution rejection from switches
+CLI_ERROR_PATTERNS = [
+    r"% Invalid input detected",
+    r"% Incomplete command",
+    r"% Ambiguous command",
+    r"% Configuration failed",
+    r"% Bad (IP|mask|route)",
+    r"% Command rejected",
+    r"% Authorization failed",
+    r"error: configuration check-out failed",
+    r"error: commit failed",
+    r"syntax error",
+    r"\bError:\s+",
+    r"\bFAILED:\s+",
+]
 
 
 class NetmikoDriver:
@@ -208,7 +225,27 @@ class NetmikoDriver:
 
                 output_log = net_connect.send_config_set(commands_list)
 
-                # Save running configuration to startup
+                # Scan output_log for CLI syntax and execution errors (prevent silent false-positives)
+                detected_errors = []
+                for line in output_log.splitlines():
+                    for pattern in CLI_ERROR_PATTERNS:
+                        if re.search(pattern, line, re.IGNORECASE):
+                            detected_errors.append(line.strip())
+                            break
+
+                if detected_errors:
+                    error_msg = f"Device CLI reported syntax/execution error: {'; '.join(detected_errors[:3])}"
+                    logger.error(f"{device.hostname}: {error_msg}")
+                    duration_ms = int((time.perf_counter() - start_time) * 1000)
+                    return {
+                        "status": "failed",
+                        "output_log": output_log,
+                        "duration_ms": duration_ms,
+                        "pre_change_backup": pre_change_backup,
+                        "error": error_msg,
+                    }
+
+                # Save running configuration to startup only if no errors
                 try:
                     save_output = net_connect.save_config()
                     output_log += f"\n[Save Config]: {save_output}"
@@ -261,3 +298,19 @@ class NetmikoDriver:
             }
         finally:
             sync_release_device_lock(device.id, lock_token)
+
+    def rollback_device(
+        self,
+        device: Device,
+        backup_config_text: str,
+        credential: Credential | None = None,
+    ) -> dict[str, Any]:
+        """
+        Push pre-change snapshot back to device to restore previous configuration.
+        """
+        logger.info(f"Triggering automated rollback on {device.hostname} ({device.ip_address})")
+        return self.push_configuration(
+            device=device,
+            config_commands=backup_config_text,
+            credential=credential,
+        )

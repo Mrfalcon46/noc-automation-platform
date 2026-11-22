@@ -63,7 +63,9 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
             )
             device_map = {d.id: d for d in db.execute(devices_query).scalars().unique().all()}
 
-            for dev_id in device_ids:
+            stop_on_failure = bool(job.variables.get("_stop_on_failure", False)) if job.variables else False
+
+            for idx, dev_id in enumerate(device_ids):
                 device = device_map.get(dev_id)
                 if not device:
                     logger.warning(f"Device ID {dev_id} not found, skipping")
@@ -138,6 +140,30 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     job.failed_count += 1
 
                 db.commit()
+
+                # Circuit Breaker: Stop on First Failure
+                if not is_success and stop_on_failure:
+                    remaining_ids = device_ids[idx + 1 :]
+                    if remaining_ids:
+                        logger.warning(
+                            f"Circuit breaker triggered: device {device.hostname} failed. "
+                            f"Aborting execution for {len(remaining_ids)} remaining devices."
+                        )
+                        for rem_id in remaining_ids:
+                            rem_record = ConfigResult(
+                                job_id=job.id,
+                                device_id=rem_id,
+                                status="skipped",
+                                rendered_config="",
+                                output_log="[SKIPPED] Batch aborted by stop-on-failure circuit breaker.",
+                                error_message="Aborted due to prior device failure in batch",
+                                execution_duration_ms=0,
+                                executed_at=datetime.now(timezone.utc),
+                            )
+                            db.add(rem_record)
+                            job.failed_count += 1
+                        db.commit()
+                    break
 
             # Finalize job status
             finish_time = datetime.now(timezone.utc)
