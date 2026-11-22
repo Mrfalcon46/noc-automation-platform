@@ -33,8 +33,8 @@ done
 echo "[*] Running database migrations..."
 docker compose exec -T backend alembic upgrade head
 
-echo "[*] Seeding default templates and admin credentials..."
-docker compose exec -T backend python seed_demo_data.py
+echo "[*] Initializing production operational defaults..."
+docker compose exec -T backend python scripts/init_production.py
 
 echo "==================================================="
 echo "[OK] NOC Automation Platform is LIVE & Operational!"

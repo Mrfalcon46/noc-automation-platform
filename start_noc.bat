@@ -43,8 +43,8 @@ timeout /t 10 /nobreak >nul
 echo [*] Running database migrations...
 docker compose exec backend alembic upgrade head
 
-echo [*] Seeding default templates and network assets...
-docker compose exec backend python seed_demo_data.py
+echo [*] Initializing production operational defaults...
+docker compose exec backend python scripts/init_production.py
 
 echo.
 echo ===================================================

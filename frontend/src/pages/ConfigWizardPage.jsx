@@ -89,7 +89,7 @@ export const ConfigWizardPage = () => {
     syslog_host: '10.0.0.20',
   });
   const [hostnameData, setHostnameData] = useState({
-    hostname: 'sw-core-01',
+    hostname: '',
     banner_motd: 'AUTHORIZED ACCESS ONLY - NOC PLATFORM',
   });
 

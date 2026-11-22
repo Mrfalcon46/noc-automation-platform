@@ -33,7 +33,7 @@ def run_simulation():
         print("\n[Step 1/6] Inspecting Switch Fleet Inventory...")
         switches = db.execute(select(Device)).scalars().all()
         if not switches:
-            print("  [!] No switches found. Please run seed_demo_data.py first.")
+            print("  [!] No switches found in inventory. Please ingest devices from LibreNMS or add devices first.")
             return
 
         target_switch = switches[0]
