@@ -164,6 +164,7 @@ services:
           cpus: '1.0'
     networks:
       - backend-internal-net
+      - frontend-net  # Required: access to LibreNMS API and LAN devices
 
   # ── Celery Config Worker (Dedicated Switch Config Queue - C3) ──
   celery-config:
@@ -191,6 +192,7 @@ services:
           cpus: '1.0'
     networks:
       - backend-internal-net
+      - frontend-net  # Required: SSH access to physical switches on the LAN
 
   # ── Celery Beat Scheduler (Periodic Alert Polling) ────────────
   celery-beat:
