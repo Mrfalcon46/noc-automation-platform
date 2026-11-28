@@ -141,7 +141,11 @@ class NetmikoDriver:
 
         # Allow legacy SSH key exchange for older switch firmware (Huawei VRP, HP Comware)
         if device.vendor in LEGACY_SSH_VENDORS:
-            params["disabled_algorithms"] = {"pubkeys": ["rsa-sha2-256", "rsa-sha2-512"]}
+            params["disabled_algorithms"] = {
+                "pubkeys": ["rsa-sha2-256", "rsa-sha2-512"],
+                "kex": [],       # Re-enable all kex algorithms (Paramiko 3.x disables SHA1 by default)
+                "keys": [],      # Re-enable all host key algorithms
+            }
             params["conn_timeout"] = 30
 
         return params
