@@ -44,5 +44,5 @@ python-dotenv>=1.0.1
 aiosmtplib>=3.0.0
 
 # Utilities
-python-multipart>=0.0.9
+python-multipart>=0.0.32
 click>=8.1.7
