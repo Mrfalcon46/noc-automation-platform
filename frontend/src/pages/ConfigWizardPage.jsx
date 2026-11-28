@@ -373,19 +373,42 @@ export const ConfigWizardPage = () => {
     }
   };
 
+  const startJobPolling = (jobId) => {
+    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+    pollIntervalRef.current = setInterval(async () => {
+      try {
+        const pollRes = await configJobsApi.get(jobId);
+        setActiveJob(pollRes.data);
+        if (
+          pollRes.data.status === 'completed' ||
+          pollRes.data.status === 'failed' ||
+          pollRes.data.status === 'partially_failed'
+        ) {
+          setIsExecuting(false);
+          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+        }
+      } catch {
+        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+        setIsExecuting(false);
+      }
+    }, 1500);
+  };
+
   // 1-Click Rollback Handler
   const handleRollback = async (backupId) => {
     if (!backupId) return;
     if (!window.confirm('Restore switch to this pre-change configuration backup?')) return;
     setRollbackLoading(true);
+    setIsExecuting(true);
     try {
       const res = await configJobsApi.rollback(backupId);
-      alert(res.data?.message || 'Rollback job initiated.');
       if (res.data?.rollback_job_id) {
         const pollRes = await configJobsApi.get(res.data.rollback_job_id);
         setActiveJob(pollRes.data);
+        startJobPolling(res.data.rollback_job_id);
       }
     } catch (err) {
+      setIsExecuting(false);
       alert('Rollback request failed: ' + (err.response?.data?.detail || err.message));
     } finally {
       setRollbackLoading(false);
@@ -410,27 +433,7 @@ export const ConfigWizardPage = () => {
       };
       const res = await configJobsApi.submit(payload);
       setActiveJob(res.data);
-
-      // Start Polling Job Progress
-      const jobId = res.data.job_id;
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-      pollIntervalRef.current = setInterval(async () => {
-        try {
-          const pollRes = await configJobsApi.get(jobId);
-          setActiveJob(pollRes.data);
-          if (
-            pollRes.data.status === 'completed' ||
-            pollRes.data.status === 'failed' ||
-            pollRes.data.status === 'partially_failed'
-          ) {
-            setIsExecuting(false);
-            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-          }
-        } catch {
-          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-          setIsExecuting(false);
-        }
-      }, 1500);
+      startJobPolling(res.data.job_id);
     } catch (err) {
       alert('Failed submitting configuration job: ' + (err.response?.data?.detail || err.message));
       setIsExecuting(false);

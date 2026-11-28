@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
-from app.models.config_job import ConfigBackup, ConfigJob, ConfigTemplate
+from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
 from app.models.device import Credential, Device
 from app.models.user import User, UserRole
 from app.schemas.config_job import (
@@ -182,6 +182,32 @@ async def list_device_backups(
     return result.scalars().all()
 
 
+def _build_rollback_commands(backup_text: str, vendor: str, pushed_config: str = "") -> str:
+    """Filter non-CLI headers/separators from backup text and restore shut interfaces."""
+    skip_prefixes = ("#", "!", "return", "sysversion", "building configuration", "current configuration", "last configuration")
+    cleaned = [
+        line for line in (backup_text or "").splitlines()
+        if line.strip() and not line.strip().lower().startswith(skip_prefixes)
+    ]
+
+    # If the original job shut down an interface, explicitly re-enable it on rollback
+    # since running-config omits default 'undo shutdown' / 'no shutdown'.
+    is_huawei = (vendor or "").lower() in ("huawei_vrp", "huawei", "hp_comware")
+    current_iface = None
+    for raw_line in (pushed_config or "").splitlines():
+        s = raw_line.strip()
+        if s.lower().startswith("interface "):
+            current_iface = s
+        elif s.lower() == "shutdown" and current_iface:
+            cleaned.extend([
+                current_iface,
+                " undo shutdown" if is_huawei else " no shutdown",
+                " quit" if is_huawei else " exit",
+            ])
+            current_iface = None
+    return "\n".join(cleaned)
+
+
 @router.post("/backups/{backup_id}/rollback", response_model=ConfigRollbackResponse, status_code=status.HTTP_202_ACCEPTED)
 async def rollback_from_backup(
     backup_id: int,
@@ -200,11 +226,21 @@ async def rollback_from_backup(
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Target device {backup.device_id} not found")
 
+    pushed_config = ""
+    if backup.job_id:
+        orig_res = await db.scalar(
+            select(ConfigResult).where(ConfigResult.job_id == backup.job_id, ConfigResult.device_id == device.id)
+        )
+        if orig_res and orig_res.rendered_config:
+            pushed_config = orig_res.rendered_config
+
+    rollback_commands = _build_rollback_commands(backup.config_text, device.vendor, pushed_config)
+
     job_uuid = str(uuid.uuid4())
     rollback_job = ConfigJob(
         job_id=job_uuid,
         template_id=None,
-        raw_commands=backup.config_text,
+        raw_commands=rollback_commands,
         variables={"_is_rollback": True, "_source_backup_id": backup.id},
         status="pending",
         total_devices=1,
