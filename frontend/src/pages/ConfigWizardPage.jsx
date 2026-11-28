@@ -612,8 +612,10 @@ export const ConfigWizardPage = () => {
                 ) : (
                   historyJobs.map((h) => {
                     const firstBackupId = (h.results || []).find((r) => r.backup_id)?.backup_id;
+                    const isExpanded = selectedHistoryJob?.id === h.id;
                     return (
-                      <tr key={h.id}>
+                      <React.Fragment key={h.id}>
+                      <tr>
                         <td style={{ fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
                           {h.created_at ? new Date(h.created_at).toLocaleString() : '—'}
                         </td>
@@ -641,9 +643,9 @@ export const ConfigWizardPage = () => {
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              onClick={() => setSelectedHistoryJob(selectedHistoryJob?.id === h.id ? null : h)}
+                              onClick={() => setSelectedHistoryJob(isExpanded ? null : h)}
                             >
-                              {selectedHistoryJob?.id === h.id ? 'Hide Log' : 'View Log'}
+                              {isExpanded ? 'Hide Log' : 'View Log'}
                             </button>
                             {firstBackupId && (
                               <button
@@ -663,27 +665,29 @@ export const ConfigWizardPage = () => {
                           </div>
                         </td>
                       </tr>
+                      {isExpanded && (
+                        <tr>
+                          <td colSpan={6} style={{ padding: '0.75rem 1rem', background: 'var(--bg-card-hover)' }}>
+                            <LiveTerminal
+                              title={`Job #${h.id} (${h.job_type_label}) — Executed by ${h.created_by_email || 'System'}`}
+                              output={
+                                (h.results || []).length > 0
+                                  ? h.results
+                                      .map((r) => `=== Device #${r.device_id} [${r.status.toUpperCase()}] (${r.execution_duration_ms || 0}ms) ===\n${r.rendered_config || ''}\n${r.error_message ? '\nERROR: ' + r.error_message : ''}\n${r.output_log || ''}`)
+                                      .join('\n\n')
+                                  : h.raw_commands || 'No output recorded.'
+                              }
+                            />
+                          </td>
+                        </tr>
+                      )}
+                      </React.Fragment>
                     );
                   })
                 )}
               </tbody>
             </table>
           </div>
-
-          {selectedHistoryJob && (
-            <div style={{ marginTop: '1.25rem' }}>
-              <LiveTerminal
-                title={`Job #${selectedHistoryJob.id} (${selectedHistoryJob.job_type_label}) — Executed by ${selectedHistoryJob.created_by_email || 'System'}`}
-                output={
-                  (selectedHistoryJob.results || []).length > 0
-                    ? selectedHistoryJob.results
-                        .map((r) => `=== Device #${r.device_id} [${r.status.toUpperCase()}] (${r.execution_duration_ms || 0}ms) ===\n${r.rendered_config || ''}\n${r.error_message ? '\nERROR: ' + r.error_message : ''}\n${r.output_log || ''}`)
-                        .join('\n\n')
-                    : selectedHistoryJob.raw_commands || 'No output recorded.'
-                }
-              />
-            </div>
-          )}
         </div>
       )}
 
