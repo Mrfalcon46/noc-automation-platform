@@ -32,13 +32,27 @@ NETMIKO_DEVICE_TYPE_MAP = {
     "cisco_xe": "cisco_xe",
     "cisco_xr": "cisco_xr",
     "cisco_nxos": "cisco_nxos",
+    "cisco_asa": "cisco_asa",
     "arista_eos": "arista_eos",
     "juniper_junos": "juniper_junos",
     "hp_procurve": "hp_procurve",
     "hp_comware": "hp_comware",
+    "huawei_vrp": "huawei_vrp",
+    "huawei": "huawei_vrp",
+    "fortinet": "fortinet",
+    "paloalto_panos": "paloalto_panos",
+    "mikrotik_routeros": "mikrotik_routeros",
+    "dell_os10": "dell_os10",
+    "dell_force10": "dell_force10",
+    "dell_powerconnect": "dell_powerconnect",
+    "aruba_os": "aruba_os",
+    "vyos": "vyos",
     "linux": "linux",
     "frr": "linux",
 }
+
+# Vendors that require legacy SSH key exchange algorithms (older firmware)
+LEGACY_SSH_VENDORS = {"huawei_vrp", "huawei", "hp_comware", "hp_procurve"}
 
 # Vendor show running-config command mapping
 RUNNING_CONFIG_COMMANDS = {
@@ -46,10 +60,18 @@ RUNNING_CONFIG_COMMANDS = {
     "cisco_xe": "show running-config",
     "cisco_xr": "show running-config",
     "cisco_nxos": "show running-config",
+    "cisco_asa": "show running-config",
     "arista_eos": "show running-config",
     "juniper_junos": "show configuration",
     "hp_procurve": "show running-config",
     "hp_comware": "display current-configuration",
+    "huawei_vrp": "display current-configuration",
+    "fortinet": "show full-configuration",
+    "paloalto_panos": "show config running",
+    "mikrotik_routeros": "/export",
+    "dell_os10": "show running-configuration",
+    "aruba_os": "show running-config",
+    "vyos": "show configuration",
     "linux": "show running-config",
     "frr": "vtysh -c 'show running-config'",
 }
@@ -116,6 +138,11 @@ class NetmikoDriver:
 
         if secret:
             params["secret"] = secret
+
+        # Allow legacy SSH key exchange for older switch firmware (Huawei VRP, HP Comware)
+        if device.vendor in LEGACY_SSH_VENDORS:
+            params["disabled_algorithms"] = {"pubkeys": ["rsa-sha2-256", "rsa-sha2-512"]}
+            params["conn_timeout"] = 30
 
         return params
 
