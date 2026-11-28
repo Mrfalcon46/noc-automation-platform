@@ -20,7 +20,12 @@ export const LoginPage = () => {
       await login(email, password);
       navigate('/');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid operator credentials. Please retry.');
+      const status = err.response?.status;
+      if (status >= 500) {
+        setError(`Backend unavailable (HTTP ${status}). Please wait a moment and retry.`);
+      } else {
+        setError(err.response?.data?.detail || 'Invalid operator credentials. Please retry.');
+      }
     } finally {
       setLoading(false);
     }
