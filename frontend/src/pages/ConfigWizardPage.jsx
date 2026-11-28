@@ -142,12 +142,27 @@ export const ConfigWizardPage = () => {
   const generateGuidedCommands = () => {
     const selectedDevices = devices.filter((d) => selectedDeviceIds.includes(d.id));
     const isJuniper = selectedDevices.some((d) => d.vendor === 'juniper_junos' || d.vendor === 'juniper');
+    const isHuawei = selectedDevices.some((d) => d.vendor === 'huawei_vrp' || d.vendor === 'huawei');
 
     if (guidedFeature === 'vlan') {
       if (isJuniper) {
         let cmd = `set vlans ${vlanData.name || 'VLAN' + vlanData.vlan_id} vlan-id ${vlanData.vlan_id}`;
         if (vlanData.port) {
           cmd += `\nset interfaces ${vlanData.port} unit 0 family ethernet-switching vlan members ${vlanData.name || vlanData.vlan_id}`;
+        }
+        return cmd;
+      }
+      if (isHuawei) {
+        let cmd = `vlan ${vlanData.vlan_id}\n description ${vlanData.name || 'VLAN_' + vlanData.vlan_id}\n quit`;
+        if (vlanData.port) {
+          cmd += `\ninterface ${vlanData.port}`;
+          if (vlanData.mode === 'access') {
+            cmd += `\n port link-type access\n port default vlan ${vlanData.vlan_id}`;
+          } else {
+            const huaweiVlans = (vlanData.allowed_vlans || vlanData.vlan_id).replace(/,/g, ' ');
+            cmd += `\n port link-type trunk\n port trunk allow-pass vlan ${huaweiVlans}`;
+          }
+          cmd += `\n undo shutdown\n quit`;
         }
         return cmd;
       }
@@ -175,6 +190,15 @@ export const ConfigWizardPage = () => {
         }
         return cmd;
       }
+      if (isHuawei) {
+        const adminCmd = interfaceData.admin_state === 'shutdown' ? 'shutdown' : 'undo shutdown';
+        let cmd = `interface ${interfaceData.interface_name}\n description ${interfaceData.description}\n ${adminCmd}`;
+        if (interfaceData.speed !== 'auto') {
+          cmd += `\n speed ${interfaceData.speed}`;
+        }
+        cmd += `\n quit`;
+        return cmd;
+      }
       let cmd = `interface ${interfaceData.interface_name}\n description ${interfaceData.description}\n ${interfaceData.admin_state}`;
       if (interfaceData.speed !== 'auto') {
         cmd += `\n speed ${interfaceData.speed}`;
@@ -187,12 +211,18 @@ export const ConfigWizardPage = () => {
       if (isJuniper) {
         return `set routing-options static route ${routeData.destination}/${routeData.netmask} next-hop ${routeData.next_hop}`;
       }
+      if (isHuawei) {
+        return `ip route-static ${routeData.destination} ${routeData.netmask} ${routeData.next_hop}`;
+      }
       return `ip route ${routeData.destination} ${routeData.netmask} ${routeData.next_hop} ${routeData.metric || 1}`;
     }
 
     if (guidedFeature === 'acl') {
       if (isJuniper) {
         return `set firewall family inet filter ${aclData.acl_name} term 10 from source-address ${aclData.source}\nset firewall family inet filter ${aclData.acl_name} term 10 then ${aclData.action}`;
+      }
+      if (isHuawei) {
+        return `acl name ${aclData.acl_name} advance\n rule ${aclData.action} ${aclData.protocol} source ${aclData.source} destination ${aclData.destination}\n quit`;
       }
       let cmd = `ip access-list extended ${aclData.acl_name}\n ${aclData.action} ${aclData.protocol} ${aclData.source} ${aclData.destination}`;
       if (aclData.port && aclData.port !== 'any') {
@@ -205,6 +235,19 @@ export const ConfigWizardPage = () => {
     if (guidedFeature === 'services') {
       if (isJuniper) {
         return `set system ntp server ${servicesData.ntp_primary}\nset system name-server ${servicesData.dns_primary}\nset system syslog host ${servicesData.syslog_host} any any`;
+      }
+      if (isHuawei) {
+        let cmd = `ntp-service unicast-server ${servicesData.ntp_primary}`;
+        if (servicesData.ntp_secondary) {
+          cmd += `\nntp-service unicast-server ${servicesData.ntp_secondary}`;
+        }
+        if (servicesData.dns_primary) {
+          cmd += `\ndns server ${servicesData.dns_primary}`;
+        }
+        if (servicesData.syslog_host) {
+          cmd += `\ninfo-center loghost ${servicesData.syslog_host}`;
+        }
+        return cmd;
       }
       let cmd = `ntp server ${servicesData.ntp_primary}`;
       if (servicesData.ntp_secondary) {
@@ -222,6 +265,9 @@ export const ConfigWizardPage = () => {
     if (guidedFeature === 'hostname') {
       if (isJuniper) {
         return `set system host-name ${hostnameData.hostname}`;
+      }
+      if (isHuawei) {
+        return `sysname ${hostnameData.hostname}\nheader shell information "${hostnameData.banner_motd}"`;
       }
       return `hostname ${hostnameData.hostname}\nbanner motd #\n${hostnameData.banner_motd}\n#`;
     }
