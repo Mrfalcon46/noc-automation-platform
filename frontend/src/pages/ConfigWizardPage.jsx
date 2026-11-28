@@ -139,23 +139,56 @@ export const ConfigWizardPage = () => {
   };
 
   // ── Multi-Vendor Guided Command Generator ───────────────────────
+  const normalizeInterfaceForVendor = (rawPort, isHuawei, isJuniper) => {
+    const port = (rawPort || '').trim();
+    if (!port) return '';
+    if (/^\d+$/.test(port)) {
+      if (isJuniper) return `ge-0/0/${port}`;
+      if (isHuawei) return `GigabitEthernet0/0/${port}`;
+      return `GigabitEthernet0/${port}`;
+    }
+    const is10g = /^(?:xgigabitethernet|tengigabitethernet|xge|te|xe-)/i.test(port);
+    const m10g = port.match(/^(?:x?gigabitethernet|tengigabitethernet|te|xge|xe-)(?:(\d+)\/)?(?:(\d+)\/)?(\d+)$/i);
+    if (is10g && m10g) {
+      const slot = m10g[1] || '0';
+      const sub = m10g[2] || '0';
+      const num = m10g[3];
+      if (isJuniper) return `xe-${slot}/${sub}/${num}`;
+      if (isHuawei) return `XGigabitEthernet${slot}/${sub}/${num}`;
+      return m10g[2] ? `TenGigabitEthernet${slot}/${sub}/${num}` : `TenGigabitEthernet${slot}/${num}`;
+    }
+    const m1g = port.match(/^(?:gigabitethernet|gi|ge-)(?:(\d+)\/)?(?:(\d+)\/)?(\d+)$/i);
+    if (m1g) {
+      const slot = m1g[1] || '0';
+      const hasMid = m1g[2] !== undefined;
+      const mid = m1g[2] || '0';
+      const num = m1g[3];
+      if (isJuniper) return `ge-${slot}/${mid}/${num}`;
+      if (isHuawei) return `GigabitEthernet${slot}/${mid}/${num}`;
+      return hasMid && slot !== '0' ? `GigabitEthernet${slot}/${mid}/${num}` : `GigabitEthernet${slot}/${num}`;
+    }
+    return port;
+  };
+
   const generateGuidedCommands = () => {
     const selectedDevices = devices.filter((d) => selectedDeviceIds.includes(d.id));
     const isJuniper = selectedDevices.some((d) => d.vendor === 'juniper_junos' || d.vendor === 'juniper');
     const isHuawei = selectedDevices.some((d) => d.vendor === 'huawei_vrp' || d.vendor === 'huawei');
+    const vlanPort = normalizeInterfaceForVendor(vlanData.port, isHuawei, isJuniper);
+    const ifaceName = normalizeInterfaceForVendor(interfaceData.interface_name, isHuawei, isJuniper);
 
     if (guidedFeature === 'vlan') {
       if (isJuniper) {
         let cmd = `set vlans ${vlanData.name || 'VLAN' + vlanData.vlan_id} vlan-id ${vlanData.vlan_id}`;
-        if (vlanData.port) {
-          cmd += `\nset interfaces ${vlanData.port} unit 0 family ethernet-switching vlan members ${vlanData.name || vlanData.vlan_id}`;
+        if (vlanPort) {
+          cmd += `\nset interfaces ${vlanPort} unit 0 family ethernet-switching vlan members ${vlanData.name || vlanData.vlan_id}`;
         }
         return cmd;
       }
       if (isHuawei) {
         let cmd = `vlan ${vlanData.vlan_id}\n description ${vlanData.name || 'VLAN_' + vlanData.vlan_id}\n quit`;
-        if (vlanData.port) {
-          cmd += `\ninterface ${vlanData.port}`;
+        if (vlanPort) {
+          cmd += `\ninterface ${vlanPort}`;
           if (vlanData.mode === 'access') {
             cmd += `\n port link-type access\n port default vlan ${vlanData.vlan_id}`;
           } else {
@@ -168,8 +201,8 @@ export const ConfigWizardPage = () => {
       }
       // Cisco IOS / NXOS / Arista EOS
       let cmd = `vlan ${vlanData.vlan_id}\n name ${vlanData.name || 'VLAN_' + vlanData.vlan_id}\nexit`;
-      if (vlanData.port) {
-        cmd += `\ninterface ${vlanData.port}`;
+      if (vlanPort) {
+        cmd += `\ninterface ${vlanPort}`;
         if (vlanData.mode === 'access') {
           cmd += `\n switchport mode access\n switchport access vlan ${vlanData.vlan_id}`;
         } else {
@@ -182,24 +215,24 @@ export const ConfigWizardPage = () => {
 
     if (guidedFeature === 'interface') {
       if (isJuniper) {
-        let cmd = `set interfaces ${interfaceData.interface_name} description "${interfaceData.description}"`;
+        let cmd = `set interfaces ${ifaceName} description "${interfaceData.description}"`;
         if (interfaceData.admin_state === 'shutdown') {
-          cmd += `\nset interfaces ${interfaceData.interface_name} disable`;
+          cmd += `\nset interfaces ${ifaceName} disable`;
         } else {
-          cmd += `\ndelete interfaces ${interfaceData.interface_name} disable`;
+          cmd += `\ndelete interfaces ${ifaceName} disable`;
         }
         return cmd;
       }
       if (isHuawei) {
         const adminCmd = interfaceData.admin_state === 'shutdown' ? 'shutdown' : 'undo shutdown';
-        let cmd = `interface ${interfaceData.interface_name}\n description ${interfaceData.description}\n ${adminCmd}`;
+        let cmd = `interface ${ifaceName}\n description ${interfaceData.description}\n ${adminCmd}`;
         if (interfaceData.speed !== 'auto') {
           cmd += `\n speed ${interfaceData.speed}`;
         }
         cmd += `\n quit`;
         return cmd;
       }
-      let cmd = `interface ${interfaceData.interface_name}\n description ${interfaceData.description}\n ${interfaceData.admin_state}`;
+      let cmd = `interface ${ifaceName}\n description ${interfaceData.description}\n ${interfaceData.admin_state}`;
       if (interfaceData.speed !== 'auto') {
         cmd += `\n speed ${interfaceData.speed}`;
       }

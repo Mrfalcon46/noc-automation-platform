@@ -174,6 +174,61 @@ class TemplateEngine:
         return "".join(diff)
 
 
+def normalize_interface_name(vendor: str, raw_port: str) -> str:
+    """
+    Translate interface names across network switch vendors for mixed-vendor bulk jobs.
+    Examples:
+      - 'GigabitEthernet0/1' -> 'GigabitEthernet0/0/1' (Huawei), 'ge-0/0/1' (Juniper)
+      - 'TenGigabitEthernet0/1' or 'XGigabitEthernet0/1' -> 'XGigabitEthernet0/0/1' (Huawei), 'xe-0/0/1' (Juniper)
+      - '24' -> 'GigabitEthernet0/0/24' (Huawei), 'ge-0/0/24' (Juniper), 'GigabitEthernet0/24' (Cisco)
+    """
+    import re
+
+    port = (raw_port or "").strip()
+    if not port:
+        return ""
+
+    v = (vendor or "cisco_ios").lower().strip()
+    is_juniper = v in ("juniper_junos", "juniper")
+    is_huawei = v in ("huawei_vrp", "huawei", "hp_comware")
+
+    # Plain number like "1" or "24"
+    if re.fullmatch(r"\d+", port):
+        if is_juniper:
+            return f"ge-0/0/{port}"
+        if is_huawei:
+            return f"GigabitEthernet0/0/{port}"
+        return f"GigabitEthernet0/{port}"
+
+    # 10G patterns: XGigabitEthernet0/1, TenGigabitEthernet0/1, xe-0/0/1
+    m_10g = re.match(r"^(?:x?gigabitethernet|tengigabitethernet|te|xge|xe-)(?:(\d+)/)?(?:(\d+)/)?(\d+)$", port, re.I)
+    is_10g = bool(re.match(r"^(?:xgigabitethernet|tengigabitethernet|xge|te|xe-)", port, re.I))
+    if is_10g and m_10g:
+        num = m_10g.group(3)
+        slot = m_10g.group(1) or "0"
+        sub = m_10g.group(2) or "0"
+        if is_juniper:
+            return f"xe-{slot}/{sub}/{num}"
+        if is_huawei:
+            return f"XGigabitEthernet{slot}/{sub}/{num}"
+        return f"TenGigabitEthernet{slot}/{num}" if m_10g.group(2) is None else f"TenGigabitEthernet{slot}/{sub}/{num}"
+
+    # 1G patterns: GigabitEthernet0/1, GigabitEthernet0/0/1, Gi0/1, ge-0/0/1
+    m_1g = re.match(r"^(?:gigabitethernet|gi|ge-)(?:(\d+)/)?(?:(\d+)/)?(\d+)$", port, re.I)
+    if m_1g:
+        num = m_1g.group(3)
+        slot = m_1g.group(1) or "0"
+        has_mid = m_1g.group(2) is not None
+        mid = m_1g.group(2) or "0"
+        if is_juniper:
+            return f"ge-{slot}/{mid}/{num}"
+        if is_huawei:
+            return f"GigabitEthernet{slot}/{mid}/{num}"
+        return f"GigabitEthernet{slot}/{mid}/{num}" if (has_mid and slot != "0") else f"GigabitEthernet{slot}/{num}"
+
+    return port
+
+
 def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) -> str:
     """
     Render Guided Builder parameters into vendor-native CLI commands per device.
@@ -186,7 +241,7 @@ def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) ->
     if feature == "vlan":
         vlan_id = str(params.get("vlan_id", "100")).strip()
         name = (params.get("name") or f"VLAN_{vlan_id}").strip()
-        port = (params.get("port") or "").strip()
+        port = normalize_interface_name(v, params.get("port") or "")
         mode = params.get("mode", "access")
         allowed_vlans = (params.get("allowed_vlans") or vlan_id).strip()
 
@@ -216,7 +271,7 @@ def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) ->
         return "\n".join(lines)
 
     if feature == "interface":
-        iface = (params.get("interface_name") or "").strip()
+        iface = normalize_interface_name(v, params.get("interface_name") or "")
         desc = (params.get("description") or "").strip()
         admin_state = params.get("admin_state", "no shutdown")
         speed = params.get("speed", "auto")
