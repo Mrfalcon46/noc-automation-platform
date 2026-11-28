@@ -27,6 +27,7 @@ httpx>=0.27.0
 
 # Network Automation
 netmiko>=4.3.0
+paramiko>=3.4.0,<5.0.0
 nornir>=3.4.0
 nornir-netmiko>=1.0.1
 nornir-utils>=0.2.0
