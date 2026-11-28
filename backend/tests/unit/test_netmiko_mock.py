@@ -4,8 +4,13 @@ Unit tests for NetmikoDriver with mocked SSH ConnectHandler and Redis locks.
 
 from unittest.mock import MagicMock, patch
 
-from app.models.device import Device
+from app.core.encryption import encrypt_value
+from app.models.device import Credential, Device
 from app.services.netmiko_driver import NetmikoDriver
+
+
+def _lab_cred() -> Credential:
+    return Credential(name="lab", username="noc", encrypted_password=encrypt_value("Pass123!"))
 
 
 def test_push_configuration_with_mocked_ssh():
@@ -15,6 +20,8 @@ def test_push_configuration_with_mocked_ssh():
         hostname="sw-core-lab",
         ip_address="192.168.1.100",
         vendor="cisco_ios",
+        ssh_host_key_status="approved",
+        ssh_host_key_fingerprint="SHA256:labkey",
     )
 
     mock_connect_instance = MagicMock()
@@ -22,9 +29,10 @@ def test_push_configuration_with_mocked_ssh():
     mock_connect_instance.send_config_set.return_value = "vlan 500\nname SECURE_MGMT\n"
     mock_connect_instance.save_config.return_value = "[OK] Configuration saved."
 
-    # Mock ConnectHandler context manager and Redis lock
+    # Mock ConnectHandler context manager, host key scan, and Redis lock
     with (
         patch("app.services.netmiko_driver.ConnectHandler") as mock_connect,
+        patch("app.services.netmiko_driver.scan_ssh_host_key", return_value=("ssh-rsa", "SHA256:labkey")),
         patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
         patch("app.services.netmiko_driver.sync_release_device_lock") as mock_release,
     ):
@@ -33,6 +41,7 @@ def test_push_configuration_with_mocked_ssh():
         result = driver.push_configuration(
             device=device,
             config_commands=["vlan 500", "name SECURE_MGMT"],
+            credential=_lab_cred(),
         )
 
         assert result["status"] == "success"
@@ -65,6 +74,8 @@ def test_push_configuration_fails_on_cli_syntax_error():
         hostname="sw-edge-02",
         ip_address="192.168.1.102",
         vendor="cisco_ios",
+        ssh_host_key_status="approved",
+        ssh_host_key_fingerprint="SHA256:labkey",
     )
 
     mock_connect_instance = MagicMock()
@@ -74,6 +85,7 @@ def test_push_configuration_fails_on_cli_syntax_error():
 
     with (
         patch("app.services.netmiko_driver.ConnectHandler") as mock_connect,
+        patch("app.services.netmiko_driver.scan_ssh_host_key", return_value=("ssh-rsa", "SHA256:labkey")),
         patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
         patch("app.services.netmiko_driver.sync_release_device_lock"),
     ):
@@ -82,6 +94,7 @@ def test_push_configuration_fails_on_cli_syntax_error():
         result = driver.push_configuration(
             device=device,
             config_commands=["vlan 99999"],
+            credential=_lab_cred(),
         )
 
         assert result["status"] == "failed"

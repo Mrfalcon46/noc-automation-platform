@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 import pytest
 from app.core.database import Base
+from app.core.encryption import encrypt_value
 from app.models.config_job import ConfigJob, ConfigTemplate
-from app.models.device import Device
+from app.models.device import Credential, Device
 from app.tasks.config_tasks import execute_config_job_task
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -27,8 +28,11 @@ def memory_db():
 def test_execute_config_job_task_success(memory_db):
     session, SessionClass = memory_db
 
-    # Seed device and template
-    device = Device(hostname="sw-dist-01", ip_address="10.0.0.10", vendor="cisco_ios")
+    # Seed credential, device, and template
+    cred = Credential(name="lab-ssh", username="noc", encrypted_password=encrypt_value("Pass123!"))
+    session.add(cred)
+    session.flush()
+    device = Device(hostname="sw-dist-01", ip_address="10.0.0.10", vendor="cisco_ios", credential_id=cred.id)
     template = ConfigTemplate(
         name="VLAN 200",
         vendor="cisco_ios",
