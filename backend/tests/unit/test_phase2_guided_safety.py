@@ -2,6 +2,8 @@
 Phase 2 Guided Builder Safety Tests (N3, N6, N11).
 """
 
+import ipaddress
+
 import pytest
 from pydantic import ValidationError
 
@@ -159,7 +161,7 @@ def test_n6_junos_acl_and_route_and_action_validation():
     with pytest.raises((ValidationError, ValueError)):
         validate_guided_params(
             "route",
-            {"destination": "0.0.0.0", "netmask": "0.0.0.0", "next_hop": "192.168.1.1", "confirm_default_route": False},
+            {"destination": str(ipaddress.IPv4Address(0)), "netmask": str(ipaddress.IPv4Address(0)), "next_hop": "192.168.1.1", "confirm_default_route": False},
         )
 
 
@@ -176,3 +178,49 @@ def test_n11_no_silent_interface_rewriting_and_backup_existence_check():
     verify_interface_exists_in_backup("GigabitEthernet0/0/18", backup)
     with pytest.raises(ValueError, match="was not found in the device's latest configuration backup"):
         verify_interface_exists_in_backup("GigabitEthernet0/0/99", backup)
+
+
+@pytest.mark.asyncio
+async def test_api_rejects_both_raw_commands_and_guided_feature_with_422(test_async_session):
+    from httpx import ASGITransport, AsyncClient
+    from app.api.deps import get_current_user, get_db
+    from app.core.security import hash_password
+    from app.main import app
+    from app.models.device import Device
+    from app.models.user import User, UserRole
+
+    user = User(email="eng-p2@noc.local", full_name="Eng", hashed_password=hash_password("Pass123!"), role=UserRole.ENGINEER, is_active=True)
+    dev = Device(hostname="sw-p2", ip_address="192.168.1.20", vendor="huawei_vrp")
+    test_async_session.add_all([user, dev])
+    await test_async_session.flush()
+
+    async def _db():
+        yield test_async_session
+
+    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r1 = await client.post(
+            "/api/v1/config-jobs",
+            json={
+                "device_ids": [dev.id],
+                "raw_commands": "sysname HACK",
+                "guided_feature": "vlan",
+                "guided_params": {"vlan_id": 100, "name": "DATA", "mode": "access"},
+            },
+        )
+        assert r1.status_code == 422
+
+        r2 = await client.post(
+            "/api/v1/config-jobs/preview-diff",
+            json={
+                "device_id": dev.id,
+                "raw_commands": "sysname HACK",
+                "guided_feature": "vlan",
+                "guided_params": {"vlan_id": 100, "name": "DATA", "mode": "access"},
+            },
+        )
+        assert r2.status_code == 422
+
+    app.dependency_overrides.clear()

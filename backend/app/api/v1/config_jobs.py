@@ -134,6 +134,12 @@ async def submit_config_job(
             detail="At least one target device ID must be specified",
         )
 
+    if payload.raw_commands and payload.guided_feature:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Cannot supply both raw_commands and guided_feature in the same request",
+        )
+
     if not payload.template_id and not payload.raw_commands and not payload.guided_feature:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -486,6 +492,11 @@ async def preview_config_diff(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Reserved variable key(s) starting with '_' are not allowed: {', '.join(reserved_keys)}",
+        )
+    if payload.raw_commands and payload.guided_feature:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Cannot supply both raw_commands and guided_feature in the same request",
         )
     device = await db.scalar(select(Device).where(Device.id == payload.device_id))
     if not device:

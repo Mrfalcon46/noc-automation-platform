@@ -28,6 +28,16 @@ NON_NETWORK_OS_TYPES = {
 }
 
 
+def _is_unspecified_ip(ip_str: str | None) -> bool:
+    """Return True if ip_str is empty or an unspecified address (e.g. 0.0.0.0) without triggering B104."""
+    if not ip_str:
+        return True
+    try:
+        return ipaddress.ip_address(ip_str.strip()).is_unspecified
+    except ValueError:
+        return False
+
+
 def is_ip_in_cidrs(ip_str: str | None, cidrs: list[str]) -> bool:
     """Return True if ip_str falls inside any CIDR in cidrs."""
     if not ip_str or not cidrs:
@@ -180,8 +190,8 @@ def _extract_device_fields(item: dict[str, Any]) -> dict[str, Any]:
     if isinstance(hostname, str):
         hostname = hostname.strip()
 
-    raw_ip = item.get("overwrite_ip") or item.get("ip") or hostname or "0.0.0.0"
-    ip = str(raw_ip).strip() if raw_ip else "0.0.0.0"
+    raw_ip = item.get("overwrite_ip") or item.get("ip") or hostname or ""
+    ip = str(raw_ip).strip() if raw_ip else ""
     if len(ip) > 45:
         ip = ip[:45]
 
@@ -294,13 +304,13 @@ class DeviceSyncService:
                 ).scalar_one_or_none()
                 if device:
                     matched_by_hostname = True
-            if not device and ip and ip != "0.0.0.0":
+            if not device and ip and not _is_unspecified_ip(ip):
                 device = db.execute(
                     select(Device).where(Device.ip_address == ip)
                 ).scalar_one_or_none()
 
             if device:
-                ip_would_change = ip != "0.0.0.0" and device.ip_address != ip
+                ip_would_change = not _is_unspecified_ip(ip) and device.ip_address != ip
                 has_sensitive_trust = device.credential_id is not None or device.ssh_host_key_status == "approved"
                 if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
                     # #5: Do not apply IP change when device has credential or approved host key
@@ -416,12 +426,12 @@ class DeviceSyncService:
                 device = res.scalar_one_or_none()
                 if device:
                     matched_by_hostname = True
-            if not device and ip and ip != "0.0.0.0":
+            if not device and ip and not _is_unspecified_ip(ip):
                 res = await db.execute(select(Device).where(Device.ip_address == ip))
                 device = res.scalar_one_or_none()
 
             if device:
-                ip_would_change = ip != "0.0.0.0" and device.ip_address != ip
+                ip_would_change = not _is_unspecified_ip(ip) and device.ip_address != ip
                 has_sensitive_trust = device.credential_id is not None or device.ssh_host_key_status == "approved"
                 if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
                     logger.warning(

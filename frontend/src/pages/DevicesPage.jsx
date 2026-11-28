@@ -43,6 +43,7 @@ export const DevicesPage = () => {
   const [policyCidrs, setPolicyCidrs] = useState('');
   const [policyOsTypes, setPolicyOsTypes] = useState('');
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [hostKeyPolicy, setHostKeyPolicy] = useState({ ssh_verify_host_keys: true, ssh_host_key_mode: 'enforce' });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [search, setSearch] = useState('');
@@ -79,14 +80,21 @@ export const DevicesPage = () => {
     Promise.all([
       credentialsApi.list().catch(() => ({ data: [] })),
       credentialsApi.getDefault().catch(() => ({ data: { credential_id: null } })),
-    ]).then(([credRes, defRes]) => {
+      isAdmin ? devicesApi.getSyncPolicy().catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+    ]).then(([credRes, defRes, polRes]) => {
       const creds = Array.isArray(credRes.data) ? credRes.data : [];
       setCredentials(creds);
       const defId = defRes.data?.credential_id ? String(defRes.data.credential_id) : '';
       setDefaultCredId(defId);
       if (creds.length > 0) setBulkCredId(String(creds[0].id));
+      if (polRes.data) {
+        setHostKeyPolicy({
+          ssh_verify_host_keys: polRes.data.ssh_verify_host_keys !== false,
+          ssh_host_key_mode: polRes.data.ssh_host_key_mode || 'enforce',
+        });
+      }
     });
-  }, []);
+  }, [isAdmin]);
 
   const toggleSelectDevice = (id) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -412,6 +420,25 @@ export const DevicesPage = () => {
           />
         </div>
       </div>
+
+      {/* ── Host Key Report-Only / Disabled Warning Banner (Admin) ──── */}
+      {isAdmin && (!hostKeyPolicy.ssh_verify_host_keys || hostKeyPolicy.ssh_host_key_mode === 'report_only') && (
+        <div
+          style={{
+            marginBottom: '1rem',
+            padding: '0.85rem 1.1rem',
+            borderRadius: '8px',
+            background: 'var(--status-warn-bg, #fef3c7)',
+            border: '1px solid var(--status-warn-border, #f59e0b)',
+            color: 'var(--status-warn, #92400e)',
+            fontSize: '0.85rem',
+            fontWeight: 600,
+          }}
+        >
+          Warning: SSH Host Key Verification is currently in{' '}
+          {!hostKeyPolicy.ssh_verify_host_keys ? 'DISABLED' : 'REPORT-ONLY'} mode. Scan and approve device host keys below, then switch SSH_HOST_KEY_MODE to enforce.
+        </div>
+      )}
 
       {/* ── Bulk SSH Credential Bar & Default Fallback (Admin only) ── */}
       {isAdmin && (

@@ -291,7 +291,13 @@ async def get_sync_policy(
     os_setting = await db.scalar(select(AppSetting).where(AppSetting.key == SYNC_ALLOWED_OS_KEY))
     cidrs = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
     allowed_os = json.loads(os_setting.value) if os_setting and os_setting.value else []
-    return {"default_cred_eligible_cidrs": cidrs, "sync_allowed_os_types": allowed_os}
+    settings = get_settings()
+    return {
+        "default_cred_eligible_cidrs": cidrs,
+        "sync_allowed_os_types": allowed_os,
+        "ssh_verify_host_keys": settings.SSH_VERIFY_HOST_KEYS,
+        "ssh_host_key_mode": settings.SSH_HOST_KEY_MODE,
+    }
 
 
 @router.put("/sync-policy")

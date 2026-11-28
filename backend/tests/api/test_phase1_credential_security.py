@@ -302,3 +302,34 @@ def test_n1c_and_h2_driver_refuses_missing_or_corrupt_cred_and_unapproved_host_k
         res2 = driver.push_configuration(dev, "display version", credential=good_cred)
         assert res2["status"] == "failed"
         assert "mismatch" in res2["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_n2_device_group_admin_only_membership(test_async_session):
+    admin_client, _ = await _make_client_for_user(test_async_session, UserRole.ADMIN, "admin5@noc.local")
+    async with admin_client:
+        grp = (await admin_client.post(
+            "/api/v1/devices/groups",
+            json={"name": "approved-core", "description": "Eligible", "is_default_cred_eligible": True},
+        )).json()
+        dev = (await admin_client.post(
+            "/api/v1/devices",
+            json={"hostname": "sw-grp-1", "ip_address": "192.168.50.10", "vendor": "cisco_ios"},
+        )).json()
+
+    eng_client, _ = await _make_client_for_user(test_async_session, UserRole.ENGINEER, "eng5@noc.local")
+    async with eng_client:
+        # Engineer cannot create an eligible group or modify membership of an eligible group
+        r_create = await eng_client.post(
+            "/api/v1/devices/groups",
+            json={"name": "eng-eligible", "is_default_cred_eligible": True},
+        )
+        assert r_create.status_code == 403
+
+        r_add = await eng_client.post(f"/api/v1/devices/groups/{grp['id']}/devices/{dev['id']}")
+        assert r_add.status_code == 403
+
+        r_del = await eng_client.delete(f"/api/v1/devices/groups/{grp['id']}/devices/{dev['id']}")
+        assert r_del.status_code == 403
+
+    app.dependency_overrides.clear()
