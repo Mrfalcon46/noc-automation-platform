@@ -93,3 +93,12 @@ class DeviceResponse(DeviceBase):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class BulkCredentialAssignRequest(BaseModel):
+    device_ids: list[int] = Field(..., min_length=1)
+    credential_id: int | None = None
+
+
+class DefaultCredentialRequest(BaseModel):
+    credential_id: int | None = None

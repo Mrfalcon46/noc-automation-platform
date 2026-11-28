@@ -14,7 +14,8 @@ from sqlalchemy.orm import joinedload
 from app.core.database import SessionLocal
 from app.core.logging import get_logger
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
-from app.models.device import Device
+from app.models.device import Credential, Device
+from app.models.setting import AppSetting
 from app.services.netmiko_driver import NetmikoDriver
 from app.services.template_engine import TemplateEngine
 
@@ -65,6 +66,23 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
 
             stop_on_failure = bool(job.variables.get("_stop_on_failure", False)) if job.variables else False
 
+            # Resolve job-level override credential or global default fallback credential
+            override_credential: Credential | None = None
+            override_cred_id = job.variables.get("_credential_id") if job.variables else None
+            if override_cred_id:
+                override_credential = db.execute(
+                    select(Credential).where(Credential.id == int(override_cred_id))
+                ).scalar_one_or_none()
+
+            default_credential: Credential | None = None
+            default_setting = db.execute(
+                select(AppSetting).where(AppSetting.key == "default_ssh_credential_id")
+            ).scalar_one_or_none()
+            if default_setting and default_setting.value and default_setting.value.isdigit():
+                default_credential = db.execute(
+                    select(Credential).where(Credential.id == int(default_setting.value))
+                ).scalar_one_or_none()
+
             for idx, dev_id in enumerate(device_ids):
                 device = device_map.get(dev_id)
                 if not device:
@@ -73,7 +91,7 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     db.commit()
                     continue
 
-                credential = device.credential
+                credential = override_credential or device.credential or default_credential
 
                 # Render template or prepare raw commands
                 rendered_config = ""

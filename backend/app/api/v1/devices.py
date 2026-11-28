@@ -14,13 +14,14 @@ Devices & Device Groups REST API Endpoints.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_role
-from app.models.device import Device, DeviceGroup, device_group_members
+from app.models.device import Credential, Device, DeviceGroup, device_group_members
 from app.models.user import User, UserRole
 from app.schemas.device import (
+    BulkCredentialAssignRequest,
     DeviceCreate,
     DeviceGroupCreate,
     DeviceGroupResponse,
@@ -152,6 +153,28 @@ async def create_device(
     await db.commit()
     await db.refresh(device)
     return device
+
+
+@router.post("/bulk-assign-credential")
+async def bulk_assign_credential(
+    payload: BulkCredentialAssignRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Assign (or clear) an SSH credential across multiple devices at once."""
+    if payload.credential_id is not None:
+        cred = await db.scalar(select(Credential).where(Credential.id == payload.credential_id))
+        if not cred:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
+
+    stmt = (
+        update(Device)
+        .where(Device.id.in_(payload.device_ids))
+        .values(credential_id=payload.credential_id)
+    )
+    result = await db.execute(stmt)
+    await db.commit()
+    return {"updated": result.rowcount or 0, "credential_id": payload.credential_id}
 
 
 @router.get("/{device_id}", response_model=DeviceResponse)

@@ -17,23 +17,73 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_db, require_role
+from app.api.deps import get_current_user, get_db, require_role
 from app.core.encryption import encrypt_value
 from app.models.device import Credential
+from app.models.setting import AppSetting
 from app.models.user import User, UserRole
-from app.schemas.device import CredentialCreate, CredentialResponse, CredentialUpdate
+from app.schemas.device import (
+    CredentialCreate,
+    CredentialResponse,
+    CredentialUpdate,
+    DefaultCredentialRequest,
+)
 
 router = APIRouter()
+
+DEFAULT_SSH_CREDENTIAL_KEY = "default_ssh_credential_id"
 
 
 @router.get("", response_model=list[CredentialResponse])
 async def list_credentials(
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+    current_user: Annotated[User, Depends(get_current_user)],
 ):
     """List credential vault entries (metadata only — never the secrets)."""
     result = await db.execute(select(Credential).order_by(Credential.name.asc()))
     return result.scalars().all()
+
+
+@router.get("/default")
+async def get_default_credential(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """Get the global default fallback SSH credential ID."""
+    setting = await db.scalar(select(AppSetting).where(AppSetting.key == DEFAULT_SSH_CREDENTIAL_KEY))
+    cred_id = int(setting.value) if setting and setting.value and setting.value.isdigit() else None
+    return {"credential_id": cred_id}
+
+
+@router.put("/default")
+async def set_default_credential(
+    payload: DefaultCredentialRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Set or clear the global default fallback SSH credential ID (Admin only)."""
+    if payload.credential_id is not None:
+        cred = await db.scalar(select(Credential).where(Credential.id == payload.credential_id))
+        if not cred:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
+
+    setting = await db.scalar(select(AppSetting).where(AppSetting.key == DEFAULT_SSH_CREDENTIAL_KEY))
+    val_str = str(payload.credential_id) if payload.credential_id is not None else ""
+    if setting:
+        setting.value = val_str
+        setting.updated_by_id = current_user.id
+    else:
+        setting = AppSetting(
+            key=DEFAULT_SSH_CREDENTIAL_KEY,
+            value=val_str,
+            description="Default fallback SSH credential for newly synced or unassigned devices",
+            is_secret=False,
+            updated_by_id=current_user.id,
+        )
+        db.add(setting)
+    await db.flush()
+    await db.commit()
+    return {"credential_id": payload.credential_id}
 
 
 @router.post("", response_model=CredentialResponse, status_code=status.HTTP_201_CREATED)

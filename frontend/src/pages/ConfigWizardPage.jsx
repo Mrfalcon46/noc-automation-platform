@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { devicesApi, templatesApi, configJobsApi } from '../api/client';
+import { credentialsApi, devicesApi, templatesApi, configJobsApi } from '../api/client';
 import { LiveTerminal } from '../components/LiveTerminal';
 import { CustomSelect } from '../components/CustomSelect';
 import {
@@ -29,6 +29,9 @@ export const ConfigWizardPage = () => {
   const [currentStep, setCurrentStep] = useState(singleTargetId ? 2 : 1);
   const [devices, setDevices] = useState([]);
   const [templates, setTemplates] = useState([]);
+  const [credentials, setCredentials] = useState([]);
+  const [defaultCredentialId, setDefaultCredentialId] = useState(null);
+  const [overrideCredentialId, setOverrideCredentialId] = useState('');
   const [selectedDeviceIds, setSelectedDeviceIds] = useState(singleTargetId ? [singleTargetId] : []);
   const pollIntervalRef = useRef(null);
 
@@ -108,6 +111,12 @@ export const ConfigWizardPage = () => {
         setSelectedTemplateId(tmpls[0].id);
       }
     });
+    credentialsApi.list().then((res) => {
+      setCredentials(Array.isArray(res.data) ? res.data : []);
+    }).catch(() => {});
+    credentialsApi.getDefault().then((res) => {
+      setDefaultCredentialId(res.data?.credential_id || null);
+    }).catch(() => {});
   }, [singleTargetId]);
 
   const singleTargetDevice = singleTargetId
@@ -301,6 +310,7 @@ export const ConfigWizardPage = () => {
         raw_commands: configMode === 'guided' ? previewConfig : (configMode === 'raw' ? rawCommands : null),
         variables: configMode === 'template' ? templateVariables : {},
         stop_on_failure: stopOnFailure,
+        credential_id: overrideCredentialId ? Number(overrideCredentialId) : null,
         dry_run: false,
       };
       const res = await configJobsApi.submit(payload);
@@ -1108,6 +1118,50 @@ export const ConfigWizardPage = () => {
               />
             )}
           </div>
+
+          {/* SSH Credential Pre-Flight Check & Job Override */}
+          {(() => {
+            const selectedDevs = devices.filter((d) => selectedDeviceIds.includes(d.id));
+            const missingCredCount = overrideCredentialId || defaultCredentialId
+              ? 0
+              : selectedDevs.filter((d) => !d.credential_id).length;
+            return (
+              <div style={{ background: 'var(--bg-card-hover)', border: '1px solid var(--border-card)', padding: '1rem', borderRadius: '8px', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Shield size={16} color={missingCredCount > 0 ? 'var(--status-warn)' : 'var(--status-ok)'} />
+                      <span>
+                        {missingCredCount > 0
+                          ? `${missingCredCount} of ${selectedDevs.length} selected switch(es) have no SSH credential assigned`
+                          : `All ${selectedDevs.length} selected switch(es) have SSH credentials ready`}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                      {overrideCredentialId
+                        ? 'Using selected job-level SSH credential override for all switches in this batch.'
+                        : defaultCredentialId
+                          ? 'Unassigned switches will automatically use your Global Default Fallback SSH Credential.'
+                          : 'Select an override below or assign credentials in Device Inventory.'}
+                    </div>
+                  </div>
+                  <select
+                    className="input"
+                    style={{ width: '260px', padding: '0.4rem 0.65rem', fontSize: '0.84rem' }}
+                    value={overrideCredentialId}
+                    onChange={(e) => setOverrideCredentialId(e.target.value)}
+                  >
+                    <option value="">Use Assigned / Default Credential</option>
+                    {credentials.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Override: {c.name} ({c.username})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Blast Radius Circuit Breaker Toggle */}
           <div style={{ background: 'var(--bg-card-hover)', border: '1px solid var(--border-card)', padding: '1rem', borderRadius: '8px', marginBottom: '1.5rem' }}>

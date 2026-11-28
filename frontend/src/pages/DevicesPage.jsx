@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { devicesApi } from '../api/client';
+import { credentialsApi, devicesApi } from '../api/client';
 import { AlertBadge } from '../components/AlertBadge';
 import { Modal } from '../components/Modal';
 import { useToast } from '../context/ToastContext';
@@ -21,6 +21,11 @@ import {
 
 export const DevicesPage = () => {
   const [devices, setDevices] = useState([]);
+  const [credentials, setCredentials] = useState([]);
+  const [defaultCredId, setDefaultCredId] = useState('');
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkCredId, setBulkCredId] = useState('');
+  const [assigningCred, setAssigningCred] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [search, setSearch] = useState('');
@@ -54,7 +59,54 @@ export const DevicesPage = () => {
 
   useEffect(() => {
     fetchDevices(false);
+    Promise.all([
+      credentialsApi.list().catch(() => ({ data: [] })),
+      credentialsApi.getDefault().catch(() => ({ data: { credential_id: null } })),
+    ]).then(([credRes, defRes]) => {
+      const creds = Array.isArray(credRes.data) ? credRes.data : [];
+      setCredentials(creds);
+      const defId = defRes.data?.credential_id ? String(defRes.data.credential_id) : '';
+      setDefaultCredId(defId);
+      if (creds.length > 0) setBulkCredId(String(creds[0].id));
+    });
   }, []);
+
+  const toggleSelectDevice = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === filteredDevices.length && filteredDevices.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filteredDevices.map((d) => d.id));
+    }
+  };
+
+  const handleBulkAssignCredential = async () => {
+    if (selectedIds.length === 0 || !bulkCredId) return;
+    setAssigningCred(true);
+    try {
+      const res = await devicesApi.bulkAssignCredential(selectedIds, Number(bulkCredId));
+      toast.success(`Assigned SSH credential to ${res.data?.updated ?? selectedIds.length} switch(es)`);
+      setSelectedIds([]);
+      await fetchDevices(false);
+    } catch (err) {
+      toast.error('Bulk assign failed: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setAssigningCred(false);
+    }
+  };
+
+  const handleDefaultCredChange = async (newId) => {
+    setDefaultCredId(newId);
+    try {
+      await credentialsApi.setDefault(newId ? Number(newId) : null);
+      toast.success(newId ? 'Default fallback SSH credential updated' : 'Default fallback SSH credential cleared');
+    } catch (err) {
+      toast.error('Failed updating default credential: ' + (err.response?.data?.detail || err.message));
+    }
+  };
 
   const handleSyncLibreNMS = async () => {
     setSyncing(true);
@@ -233,14 +285,84 @@ export const DevicesPage = () => {
         </div>
       </div>
 
+      {/* ── Bulk SSH Credential Bar & Default Fallback ────────────── */}
+      <div
+        className="card"
+        style={{
+          marginBottom: '1rem',
+          padding: '0.85rem 1.1rem',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <Shield size={16} color="var(--primary)" />
+          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-main)' }}>
+            Default Fallback SSH Credential:
+          </span>
+          <select
+            className="input"
+            style={{ width: '220px', padding: '0.35rem 0.6rem', fontSize: '0.82rem' }}
+            value={defaultCredId}
+            onChange={(e) => handleDefaultCredChange(e.target.value)}
+          >
+            <option value="">None (Require per-device)</option>
+            {credentials.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({c.username})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {selectedIds.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--primary)' }}>
+              {selectedIds.length} selected:
+            </span>
+            <select
+              className="input"
+              style={{ width: '200px', padding: '0.35rem 0.6rem', fontSize: '0.82rem' }}
+              value={bulkCredId}
+              onChange={(e) => setBulkCredId(e.target.value)}
+            >
+              {credentials.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.username})
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={handleBulkAssignCredential}
+              disabled={assigningCred || !bulkCredId}
+            >
+              {assigningCred ? 'Assigning...' : 'Bulk Assign SSH'}
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* ── Devices Table ──────────────────────────────────────────── */}
       <div className="table-container">
         <table className="table">
           <thead>
             <tr>
+              <th style={{ width: '36px' }}>
+                <input
+                  type="checkbox"
+                  checked={filteredDevices.length > 0 && selectedIds.length === filteredDevices.length}
+                  onChange={toggleSelectAll}
+                  title="Select all visible devices"
+                />
+              </th>
               <th>Hostname & ID</th>
               <th>IP Address</th>
               <th>Vendor Driver</th>
+              <th>SSH Credential</th>
               <th>Hardware / OS</th>
               <th>Status</th>
               <th>Last Seen</th>
@@ -250,13 +372,23 @@ export const DevicesPage = () => {
           <tbody>
             {filteredDevices.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>
+                <td colSpan={9} style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-dim)' }}>
                   {loading ? 'Loading switches from database...' : 'No devices found matching filters'}
                 </td>
               </tr>
             ) : (
-              filteredDevices.map((d) => (
+              filteredDevices.map((d) => {
+                const assignedCred = credentials.find((c) => c.id === d.credential_id);
+                const fallbackCred = !assignedCred && defaultCredId ? credentials.find((c) => String(c.id) === String(defaultCredId)) : null;
+                return (
                 <tr key={d.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(d.id)}
+                      onChange={() => toggleSelectDevice(d.id)}
+                    />
+                  </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                       <Server size={16} color="var(--primary)" />
@@ -282,6 +414,21 @@ export const DevicesPage = () => {
                     <span className="badge badge-info" style={{ textTransform: 'none' }}>
                       {d.vendor}
                     </span>
+                  </td>
+                  <td>
+                    {assignedCred ? (
+                      <span className="badge badge-ok" style={{ textTransform: 'none' }}>
+                        {assignedCred.name}
+                      </span>
+                    ) : fallbackCred ? (
+                      <span className="badge badge-info" style={{ textTransform: 'none' }} title="Using Global Default Fallback">
+                        Default: {fallbackCred.name}
+                      </span>
+                    ) : (
+                      <span className="badge badge-warn" style={{ textTransform: 'none' }}>
+                        Not Assigned
+                      </span>
+                    )}
                   </td>
                   <td>
                     <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
@@ -320,7 +467,8 @@ export const DevicesPage = () => {
                     </div>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

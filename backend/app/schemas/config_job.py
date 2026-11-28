@@ -85,6 +85,7 @@ class ConfigJobCreate(BaseModel):
     device_ids: list[int] = Field(..., min_length=1)
     variables: dict | None = Field(default_factory=dict)
     stop_on_failure: bool = False
+    credential_id: int | None = None
 
 
 class ConfigDiffPreviewRequest(BaseModel):

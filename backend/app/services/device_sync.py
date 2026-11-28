@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.models.device import Device
+from app.models.device import Credential, Device
+from app.models.setting import AppSetting
 from app.services.librenms import LibreNMSClient
 
 logger = get_logger("device_sync")
@@ -204,6 +205,18 @@ class DeviceSyncService:
         updated = 0
         now = datetime.now(timezone.utc)
 
+        # Look up default fallback SSH credential (if configured)
+        default_cred_id: int | None = None
+        default_setting = db.execute(
+            select(AppSetting).where(AppSetting.key == "default_ssh_credential_id")
+        ).scalar_one_or_none()
+        if default_setting and default_setting.value and default_setting.value.isdigit():
+            cred_exists = db.execute(
+                select(Credential.id).where(Credential.id == int(default_setting.value))
+            ).scalar_one_or_none()
+            if cred_exists:
+                default_cred_id = cred_exists
+
         for item in raw_devices:
             if not isinstance(item, dict):
                 continue
@@ -255,6 +268,7 @@ class DeviceSyncService:
                     os_version=os_version,
                     location=location,
                     status=device_status,
+                    credential_id=default_cred_id,
                     last_seen_at=now,
                     created_at=now,
                 )
@@ -277,6 +291,18 @@ class DeviceSyncService:
         created = 0
         updated = 0
         now = datetime.now(timezone.utc)
+
+        # Look up default fallback SSH credential (if configured)
+        default_cred_id: int | None = None
+        default_setting = await db.scalar(
+            select(AppSetting).where(AppSetting.key == "default_ssh_credential_id")
+        )
+        if default_setting and default_setting.value and default_setting.value.isdigit():
+            cred_exists = await db.scalar(
+                select(Credential.id).where(Credential.id == int(default_setting.value))
+            )
+            if cred_exists:
+                default_cred_id = cred_exists
 
         for item in raw_devices:
             if not isinstance(item, dict):
@@ -325,6 +351,7 @@ class DeviceSyncService:
                     os_version=os_version,
                     location=location,
                     status=device_status,
+                    credential_id=default_cred_id,
                     last_seen_at=now,
                     created_at=now,
                 )

@@ -63,8 +63,20 @@ export const alertsApi = {
 export const devicesApi = {
   list: (params) => api.get('/devices', { params }),
   get: (id) => api.get(`/devices/${id}`),
+  update: (id, data) => api.put(`/devices/${id}`, data),
   sync: () => api.post('/devices/sync'),
   getBackups: (id) => api.get(`/config-jobs/devices/${id}/backups`),
+  bulkAssignCredential: (deviceIds, credentialId) =>
+    api.post('/devices/bulk-assign-credential', { device_ids: deviceIds, credential_id: credentialId }),
+};
+
+export const credentialsApi = {
+  list: () => api.get('/credentials'),
+  create: (data) => api.post('/credentials', data),
+  update: (id, data) => api.put(`/credentials/${id}`, data),
+  delete: (id) => api.delete(`/credentials/${id}`),
+  getDefault: () => api.get('/credentials/default'),
+  setDefault: (credentialId) => api.put('/credentials/default', { credential_id: credentialId }),
 };
 
 export const ticketsApi = {

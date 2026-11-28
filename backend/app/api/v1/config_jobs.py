@@ -17,7 +17,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigTemplate
-from app.models.device import Device
+from app.models.device import Credential, Device
 from app.models.user import User, UserRole
 from app.schemas.config_job import (
     ConfigBackupResponse,
@@ -91,6 +91,14 @@ async def submit_config_job(
     merged_vars = dict(payload.variables or {})
     if payload.stop_on_failure:
         merged_vars["_stop_on_failure"] = True
+    if payload.credential_id is not None:
+        cred = await db.scalar(select(Credential).where(Credential.id == payload.credential_id))
+        if not cred:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Credential with ID {payload.credential_id} not found",
+            )
+        merged_vars["_credential_id"] = payload.credential_id
 
     job = ConfigJob(
         job_id=job_uuid,
