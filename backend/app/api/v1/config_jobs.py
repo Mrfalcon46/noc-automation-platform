@@ -182,29 +182,132 @@ async def list_device_backups(
     return result.scalars().all()
 
 
+def _negate_line(line: str, is_huawei: bool, is_juniper: bool) -> str | None:
+    """Return the vendor-native negation of a single configuration command."""
+    s = line.strip()
+    if not s or s.lower() in ("quit", "exit", "return", "commit", "#", "!"):
+        return None
+    if is_juniper:
+        if s.startswith("set "):
+            return "delete " + s[4:]
+        if s.startswith("delete "):
+            return "set " + s[7:]
+        return None
+    if is_huawei:
+        if s.lower().startswith("undo "):
+            return s[5:].strip()
+        return f"undo {s}"
+    if s.lower().startswith("no "):
+        return s[3:].strip()
+    return f"no {s}"
+
+
+def _extract_block_from_backup(backup_text: str, header_prefix: str) -> list[str]:
+    """Extract a configuration block (e.g. 'interface GE0/0/1' or 'vlan 143') from backup text."""
+    lines = (backup_text or "").splitlines()
+    block: list[str] = []
+    in_block = False
+    target = header_prefix.strip().lower()
+    for line in lines:
+        stripped = line.strip()
+        if not in_block:
+            if stripped.lower() == target:
+                in_block = True
+                block.append(stripped)
+        else:
+            if not stripped or stripped in ("#", "!") or (not line.startswith((" ", "\t")) and stripped.lower() not in ("quit", "exit")):
+                break
+            if stripped.lower() not in ("quit", "exit"):
+                block.append(f" {stripped}")
+    return block
+
+
 def _build_rollback_commands(backup_text: str, vendor: str, pushed_config: str = "") -> str:
-    """Filter non-CLI headers/separators from backup text and restore shut interfaces."""
+    """
+    Build surgical, vendor-native rollback commands for ANY pushed configuration:
+      - Restores previous values (sysname/hostname, interface block, VLAN) from backup_text.
+      - Negates newly added commands (VLANs, routes, ACLs, NTP/DNS/syslog, shutdown, etc.).
+      - Falls back to sanitized backup_text when no original job commands exist.
+    """
+    v = (vendor or "").lower().strip()
+    is_juniper = v in ("juniper_junos", "juniper")
+    is_huawei = v in ("huawei_vrp", "huawei", "hp_comware")
+    exit_cmd = " quit" if is_huawei else " exit"
+    backup_lines_lower = {ln.strip().lower() for ln in (backup_text or "").splitlines() if ln.strip()}
+
+    # If we know the exact commands pushed by the job, generate a surgical rollback
+    if pushed_config and pushed_config.strip():
+        rollback: list[str] = []
+        current_ctx: str | None = None
+        ctx_cmds: list[str] = []
+
+        def flush_ctx():
+            nonlocal current_ctx, ctx_cmds
+            if not current_ctx:
+                return
+            existed_in_backup = current_ctx.lower() in backup_lines_lower
+            if current_ctx.lower().startswith("vlan ") and not existed_in_backup:
+                neg = _negate_line(current_ctx, is_huawei, is_juniper)
+                if neg:
+                    rollback.append(neg)
+            elif current_ctx.lower().startswith("acl ") and not existed_in_backup:
+                neg = _negate_line(current_ctx, is_huawei, is_juniper)
+                if neg:
+                    rollback.append(neg)
+            else:
+                # Restore previous block settings if present, and negate newly pushed subcommands
+                prev_block = _extract_block_from_backup(backup_text, current_ctx)
+                prev_lower = {b.strip().lower() for b in prev_block}
+                block_out: list[str] = [current_ctx]
+                for sub in ctx_cmds:
+                    sl = sub.strip().lower()
+                    if sl not in prev_lower:
+                        neg = _negate_line(sub, is_huawei, is_juniper)
+                        if neg:
+                            block_out.append(f" {neg}")
+                for prev_line in prev_block[1:]:
+                    if prev_line.strip().lower() not in {x.strip().lower() for x in block_out}:
+                        block_out.append(prev_line)
+                if len(block_out) > 1:
+                    block_out.append(exit_cmd)
+                    rollback.extend(block_out)
+            current_ctx = None
+            ctx_cmds = []
+
+        for raw in pushed_config.splitlines():
+            s = raw.strip()
+            if not s:
+                continue
+            sl = s.lower()
+            if sl in ("quit", "exit"):
+                flush_ctx()
+                continue
+            if sl.startswith(("interface ", "vlan ", "acl ", "ip access-list ")):
+                flush_ctx()
+                current_ctx = s
+                continue
+            if current_ctx:
+                ctx_cmds.append(s)
+            elif sl.startswith(("sysname ", "hostname ")):
+                prefix = "sysname " if is_huawei else "hostname "
+                prev = next((ln.strip() for ln in (backup_text or "").splitlines() if ln.strip().lower().startswith(prefix)), None)
+                if prev:
+                    rollback.append(prev)
+            elif sl not in backup_lines_lower:
+                neg = _negate_line(s, is_huawei, is_juniper)
+                if neg:
+                    rollback.append(neg)
+
+        flush_ctx()
+        if rollback:
+            return "\n".join(rollback)
+
+    # Fallback: sanitized full backup snapshot (when no pushed_config is attached)
     skip_prefixes = ("#", "!", "return", "sysversion", "building configuration", "current configuration", "last configuration")
     cleaned = [
         line for line in (backup_text or "").splitlines()
         if line.strip() and not line.strip().lower().startswith(skip_prefixes)
     ]
-
-    # If the original job shut down an interface, explicitly re-enable it on rollback
-    # since running-config omits default 'undo shutdown' / 'no shutdown'.
-    is_huawei = (vendor or "").lower() in ("huawei_vrp", "huawei", "hp_comware")
-    current_iface = None
-    for raw_line in (pushed_config or "").splitlines():
-        s = raw_line.strip()
-        if s.lower().startswith("interface "):
-            current_iface = s
-        elif s.lower() == "shutdown" and current_iface:
-            cleaned.extend([
-                current_iface,
-                " undo shutdown" if is_huawei else " no shutdown",
-                " quit" if is_huawei else " exit",
-            ])
-            current_iface = None
     return "\n".join(cleaned)
 
 
