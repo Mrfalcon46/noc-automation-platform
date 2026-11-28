@@ -11,6 +11,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -26,9 +27,14 @@ from app.schemas.config_job import (
     ConfigJobCreate,
     ConfigJobResponse,
     ConfigRollbackResponse,
+    validate_guided_params,
 )
 from app.services.audit_service import record_audit_log
-from app.services.template_engine import TemplateEngine, render_guided_commands
+from app.services.template_engine import (
+    TemplateEngine,
+    render_guided_commands,
+    verify_interface_exists_in_backup,
+)
 from app.tasks.config_tasks import execute_config_job_task
 
 router = APIRouter()
@@ -181,8 +187,30 @@ async def submit_config_job(
                 detail=f"Credential with ID {payload.credential_id} not found",
             )
     if payload.guided_feature:
+        try:
+            validated_model = validate_guided_params(payload.guided_feature, payload.guided_params)
+            target_devs = (
+                await db.execute(select(Device).where(Device.id.in_(payload.device_ids)))
+            ).scalars().all()
+            target_iface = getattr(validated_model, "port", None) or getattr(validated_model, "interface_name", None)
+            for dev in target_devs:
+                render_guided_commands(dev.vendor, payload.guided_feature, payload.guided_params or {})
+                if target_iface:
+                    latest_bk = await db.scalar(
+                        select(ConfigBackup)
+                        .where(ConfigBackup.device_id == dev.id)
+                        .order_by(ConfigBackup.created_at.desc())
+                        .limit(1)
+                    )
+                    if latest_bk:
+                        verify_interface_exists_in_backup(target_iface, latest_bk.config_text)
+        except (ValidationError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Guided Builder validation failed: {exc}",
+            ) from exc
         merged_vars["_guided_feature"] = payload.guided_feature
-        merged_vars["_guided_params"] = payload.guided_params or {}
+        merged_vars["_guided_params"] = validated_model.model_dump(mode="json")
 
     job = ConfigJob(
         job_id=job_uuid,
@@ -474,8 +502,18 @@ async def preview_config_diff(
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Template render error: {exc}")
     else:
-        if payload.guided_feature and payload.guided_params is not None:
-            candidate_config = render_guided_commands(device.vendor, payload.guided_feature, payload.guided_params).strip() + "\n"
+        if payload.guided_feature:
+            try:
+                validated_model = validate_guided_params(payload.guided_feature, payload.guided_params)
+                candidate_config = (
+                    render_guided_commands(device.vendor, payload.guided_feature, validated_model.model_dump(mode="json")).strip()
+                    + "\n"
+                )
+            except (ValidationError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Guided Builder validation failed: {exc}",
+                ) from exc
         else:
             candidate_config = (payload.raw_commands or "").strip() + "\n"
 

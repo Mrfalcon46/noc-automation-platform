@@ -163,183 +163,64 @@ export const ConfigWizardPage = () => {
     }
   };
 
-  // ── Multi-Vendor Guided Command Generator ───────────────────────
-  const normalizeInterfaceForVendor = (rawPort, isHuawei, isJuniper) => {
-    const port = (rawPort || '').trim();
-    if (!port) return '';
-    if (/^\d+$/.test(port)) {
-      if (isJuniper) return `ge-0/0/${port}`;
-      if (isHuawei) return `GigabitEthernet0/0/${port}`;
-      return `GigabitEthernet0/${port}`;
+  const formatApiError = (err) => {
+    const detail = err.response?.data?.detail;
+    if (Array.isArray(detail)) {
+      return detail.map((d) => `${(d.loc || []).slice(-1)[0] || 'field'}: ${d.msg}`).join('; ');
     }
-    const is10g = /^(?:xgigabitethernet|tengigabitethernet|xge|te|xe-)/i.test(port);
-    const m10g = port.match(/^(?:x?gigabitethernet|tengigabitethernet|te|xge|xe-)(?:(\d+)\/)?(?:(\d+)\/)?(\d+)$/i);
-    if (is10g && m10g) {
-      const slot = m10g[1] || '0';
-      const sub = m10g[2] || '0';
-      const num = m10g[3];
-      if (isJuniper) return `xe-${slot}/${sub}/${num}`;
-      if (isHuawei) return `XGigabitEthernet${slot}/${sub}/${num}`;
-      return m10g[2] ? `TenGigabitEthernet${slot}/${sub}/${num}` : `TenGigabitEthernet${slot}/${num}`;
-    }
-    const m1g = port.match(/^(?:gigabitethernet|gi|ge-)(?:(\d+)\/)?(?:(\d+)\/)?(\d+)$/i);
-    if (m1g) {
-      const slot = m1g[1] || '0';
-      const hasMid = m1g[2] !== undefined;
-      const mid = m1g[2] || '0';
-      const num = m1g[3];
-      if (isJuniper) return `ge-${slot}/${mid}/${num}`;
-      if (isHuawei) return `GigabitEthernet${slot}/${mid}/${num}`;
-      return hasMid && slot !== '0' ? `GigabitEthernet${slot}/${mid}/${num}` : `GigabitEthernet${slot}/${num}`;
-    }
-    return port;
+    return detail || err.message;
   };
 
-  const generateGuidedCommands = () => {
-    const selectedDevices = devices.filter((d) => selectedDeviceIds.includes(d.id));
-    const isJuniper = selectedDevices.some((d) => d.vendor === 'juniper_junos' || d.vendor === 'juniper');
-    const isHuawei = selectedDevices.some((d) => d.vendor === 'huawei_vrp' || d.vendor === 'huawei');
-    const vlanPort = normalizeInterfaceForVendor(vlanData.port, isHuawei, isJuniper);
-    const ifaceName = normalizeInterfaceForVendor(interfaceData.interface_name, isHuawei, isJuniper);
-
-    if (guidedFeature === 'vlan') {
-      if (isJuniper) {
-        let cmd = `set vlans ${vlanData.name || 'VLAN' + vlanData.vlan_id} vlan-id ${vlanData.vlan_id}`;
-        if (vlanPort) {
-          cmd += `\nset interfaces ${vlanPort} unit 0 family ethernet-switching vlan members ${vlanData.name || vlanData.vlan_id}`;
-        }
-        return cmd;
-      }
-      if (isHuawei) {
-        let cmd = `vlan ${vlanData.vlan_id}\n description ${vlanData.name || 'VLAN_' + vlanData.vlan_id}\n quit`;
-        if (vlanPort) {
-          cmd += `\ninterface ${vlanPort}`;
-          if (vlanData.mode === 'access') {
-            cmd += `\n port link-type access\n port default vlan ${vlanData.vlan_id}`;
-          } else {
-            const huaweiVlans = (vlanData.allowed_vlans || vlanData.vlan_id).replace(/,/g, ' ');
-            cmd += `\n port link-type trunk\n port trunk allow-pass vlan ${huaweiVlans}`;
-          }
-          cmd += `\n undo shutdown\n quit`;
-        }
-        return cmd;
-      }
-      // Cisco IOS / NXOS / Arista EOS
-      let cmd = `vlan ${vlanData.vlan_id}\n name ${vlanData.name || 'VLAN_' + vlanData.vlan_id}\nexit`;
-      if (vlanPort) {
-        cmd += `\ninterface ${vlanPort}`;
-        if (vlanData.mode === 'access') {
-          cmd += `\n switchport mode access\n switchport access vlan ${vlanData.vlan_id}`;
-        } else {
-          cmd += `\n switchport mode trunk\n switchport trunk allowed vlan ${vlanData.allowed_vlans || vlanData.vlan_id}`;
-        }
-        cmd += `\n no shutdown\nexit`;
-      }
-      return cmd;
+  const getGuidedParams = () => {
+    switch (guidedFeature) {
+      case 'vlan':
+        return {
+          ...vlanData,
+          vlan_id: Number(vlanData.vlan_id),
+        };
+      case 'interface':
+        return interfaceData;
+      case 'route':
+        return {
+          ...routeData,
+          metric: Number(routeData.metric || 1),
+        };
+      case 'acl':
+        return {
+          ...aclData,
+          port: aclData.port && String(aclData.port).toLowerCase() !== 'any' ? Number(aclData.port) : null,
+        };
+      case 'services':
+        return servicesData;
+      case 'hostname':
+        return hostnameData;
+      default:
+        return {};
     }
-
-    if (guidedFeature === 'interface') {
-      if (isJuniper) {
-        let cmd = `set interfaces ${ifaceName} description "${interfaceData.description}"`;
-        if (interfaceData.admin_state === 'shutdown') {
-          cmd += `\nset interfaces ${ifaceName} disable`;
-        } else {
-          cmd += `\ndelete interfaces ${ifaceName} disable`;
-        }
-        return cmd;
-      }
-      if (isHuawei) {
-        const adminCmd = interfaceData.admin_state === 'shutdown' ? 'shutdown' : 'undo shutdown';
-        let cmd = `interface ${ifaceName}\n description ${interfaceData.description}\n ${adminCmd}`;
-        if (interfaceData.speed !== 'auto') {
-          cmd += `\n speed ${interfaceData.speed}`;
-        }
-        cmd += `\n quit`;
-        return cmd;
-      }
-      let cmd = `interface ${ifaceName}\n description ${interfaceData.description}\n ${interfaceData.admin_state}`;
-      if (interfaceData.speed !== 'auto') {
-        cmd += `\n speed ${interfaceData.speed}`;
-      }
-      cmd += `\nexit`;
-      return cmd;
-    }
-
-    if (guidedFeature === 'route') {
-      if (isJuniper) {
-        return `set routing-options static route ${routeData.destination}/${routeData.netmask} next-hop ${routeData.next_hop}`;
-      }
-      if (isHuawei) {
-        return `ip route-static ${routeData.destination} ${routeData.netmask} ${routeData.next_hop}`;
-      }
-      return `ip route ${routeData.destination} ${routeData.netmask} ${routeData.next_hop} ${routeData.metric || 1}`;
-    }
-
-    if (guidedFeature === 'acl') {
-      if (isJuniper) {
-        return `set firewall family inet filter ${aclData.acl_name} term 10 from source-address ${aclData.source}\nset firewall family inet filter ${aclData.acl_name} term 10 then ${aclData.action}`;
-      }
-      if (isHuawei) {
-        return `acl name ${aclData.acl_name} advance\n rule ${aclData.action} ${aclData.protocol} source ${aclData.source} destination ${aclData.destination}\n quit`;
-      }
-      let cmd = `ip access-list extended ${aclData.acl_name}\n ${aclData.action} ${aclData.protocol} ${aclData.source} ${aclData.destination}`;
-      if (aclData.port && aclData.port !== 'any') {
-        cmd += ` eq ${aclData.port}`;
-      }
-      cmd += `\nexit`;
-      return cmd;
-    }
-
-    if (guidedFeature === 'services') {
-      if (isJuniper) {
-        return `set system ntp server ${servicesData.ntp_primary}\nset system name-server ${servicesData.dns_primary}\nset system syslog host ${servicesData.syslog_host} any any`;
-      }
-      if (isHuawei) {
-        let cmd = `ntp-service unicast-server ${servicesData.ntp_primary}`;
-        if (servicesData.ntp_secondary) {
-          cmd += `\nntp-service unicast-server ${servicesData.ntp_secondary}`;
-        }
-        if (servicesData.dns_primary) {
-          cmd += `\ndns server ${servicesData.dns_primary}`;
-        }
-        if (servicesData.syslog_host) {
-          cmd += `\ninfo-center loghost ${servicesData.syslog_host}`;
-        }
-        return cmd;
-      }
-      let cmd = `ntp server ${servicesData.ntp_primary}`;
-      if (servicesData.ntp_secondary) {
-        cmd += `\nntp server ${servicesData.ntp_secondary}`;
-      }
-      if (servicesData.dns_primary) {
-        cmd += `\nip name-server ${servicesData.dns_primary}`;
-      }
-      if (servicesData.syslog_host) {
-        cmd += `\nlogging host ${servicesData.syslog_host}`;
-      }
-      return cmd;
-    }
-
-    if (guidedFeature === 'hostname') {
-      if (isJuniper) {
-        return `set system host-name ${hostnameData.hostname}`;
-      }
-      if (isHuawei) {
-        return `sysname ${hostnameData.hostname}\nheader shell information "${hostnameData.banner_motd}"`;
-      }
-      return `hostname ${hostnameData.hostname}\nbanner motd #\n${hostnameData.banner_motd}\n#`;
-    }
-
-    return '';
   };
 
-  // Step 3: Generate Preview
+  // Step 3: Generate Preview (Server-side for Guided & Template modes)
   const handleGeneratePreview = async () => {
     if (configMode === 'guided') {
-      const generated = generateGuidedCommands();
-      setPreviewConfig(generated);
-      setPreviewErrors([]);
-      setCurrentStep(3);
+      if (!selectedDeviceIds.length) {
+        alert('Please select at least one target switch first.');
+        return;
+      }
+      try {
+        const res = await configJobsApi.previewDiff({
+          device_id: selectedDeviceIds[0],
+          guided_feature: guidedFeature,
+          guided_params: getGuidedParams(),
+        });
+        setPreviewConfig(res.data?.candidate_config || '');
+        setDiffText(res.data?.diff || '');
+        setPreviewErrors([]);
+        setCurrentStep(3);
+      } catch (err) {
+        const msg = formatApiError(err);
+        setPreviewErrors([msg]);
+        alert('Guided Builder validation failed: ' + msg);
+      }
       return;
     }
 
@@ -359,19 +240,7 @@ export const ConfigWizardPage = () => {
       setPreviewErrors(res.data.errors || []);
       setCurrentStep(3);
     } catch (err) {
-      alert('Preview generation failed: ' + (err.response?.data?.detail || err.message));
-    }
-  };
-
-  const getGuidedParams = () => {
-    switch (guidedFeature) {
-      case 'vlan': return vlanData;
-      case 'interface': return interfaceData;
-      case 'route': return routeData;
-      case 'acl': return aclData;
-      case 'services': return servicesData;
-      case 'hostname': return hostnameData;
-      default: return {};
+      alert('Preview generation failed: ' + formatApiError(err));
     }
   };
 
@@ -384,7 +253,7 @@ export const ConfigWizardPage = () => {
       const payload = {
         device_id: selectedDeviceIds[0],
         template_id: configMode === 'template' ? Number(selectedTemplateId) : null,
-        raw_commands: configMode === 'guided' ? previewConfig : (configMode === 'raw' ? rawCommands : null),
+        raw_commands: configMode === 'raw' ? rawCommands : null,
         variables: configMode === 'template' ? templateVariables : {},
         guided_feature: configMode === 'guided' ? guidedFeature : null,
         guided_params: configMode === 'guided' ? getGuidedParams() : null,
@@ -392,7 +261,7 @@ export const ConfigWizardPage = () => {
       const res = await configJobsApi.previewDiff(payload);
       setDiffText(res.data?.diff || '! No diff changes detected between baseline and candidate config.');
     } catch (err) {
-      setDiffText(`! Error calculating diff: ${err.response?.data?.detail || err.message}`);
+      setDiffText(`! Error calculating diff: ${formatApiError(err)}`);
     } finally {
       setLoadingDiff(false);
     }
@@ -448,7 +317,7 @@ export const ConfigWizardPage = () => {
       const payload = {
         device_ids: selectedDeviceIds,
         template_id: configMode === 'template' ? Number(selectedTemplateId) : null,
-        raw_commands: configMode === 'guided' ? previewConfig : (configMode === 'raw' ? rawCommands : null),
+        raw_commands: configMode === 'raw' ? rawCommands : null,
         variables: configMode === 'template' ? templateVariables : {},
         stop_on_failure: stopOnFailure,
         credential_id: overrideCredentialId ? Number(overrideCredentialId) : null,
@@ -460,7 +329,7 @@ export const ConfigWizardPage = () => {
       setActiveJob(res.data);
       startJobPolling(res.data.job_id);
     } catch (err) {
-      alert('Failed submitting configuration job: ' + (err.response?.data?.detail || err.message));
+      alert('Failed submitting configuration job: ' + formatApiError(err));
       setIsExecuting(false);
     }
   };
@@ -1211,27 +1080,11 @@ export const ConfigWizardPage = () => {
                   </div>
                 )}
 
-                {/* Real-time Generated CLI Commands Live Preview */}
+                {/* Server-Side Validation & Preview Notice */}
                 <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border-divider)' }}>
-                  <label style={{ fontSize: '0.78rem', fontWeight: '700', color: 'var(--primary)', display: 'block', marginBottom: '6px' }}>
-                    ⚡ Real-time Generated CLI Commands (Preview):
-                  </label>
-                  <pre
-                    style={{
-                      background: '#162d4a',
-                      padding: '0.75rem 1rem',
-                      borderRadius: '6px',
-                      color: '#38bdf8',
-                      fontFamily: 'var(--font-sans)',
-                      fontSize: '0.85rem',
-                      margin: 0,
-                      whiteSpace: 'pre-wrap',
-                      lineHeight: 1.5,
-                      border: '1px solid #0f2137',
-                    }}
-                  >
-                    {generateGuidedCommands()}
-                  </pre>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                    CLI commands are strictly validated and rendered per device vendor on the server when you click <strong>Next: Review Diff Preview</strong>.
+                  </div>
                 </div>
               </div>
             </div>

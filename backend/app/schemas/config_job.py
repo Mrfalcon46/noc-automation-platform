@@ -2,9 +2,266 @@
 ConfigTemplate, ConfigBackup, ConfigJob, and ConfigResult Pydantic Schemas.
 """
 
+import ipaddress
+import re
 from datetime import datetime
+from enum import Enum
+from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+# Conservative ASCII allowlists (using \Z to reject trailing newlines)
+_IDENT_RE = re.compile(r"^[A-Za-z0-9_.\-/:]+\Z")
+_HOST_RE = re.compile(r"^[A-Za-z0-9_.\-]+\Z")
+_SAFE_TEXT_RE = re.compile(r"^[A-Za-z0-9 _.\-,:/()]+\Z")
+
+
+def _validate_safe_text(val: str, field_name: str, allow_empty: bool = False) -> str:
+    if val == "" and allow_empty:
+        return val
+    if not _SAFE_TEXT_RE.fullmatch(val):
+        raise ValueError(
+            f"{field_name} may only contain ASCII letters, digits, spaces, and _ - . , : / ( )"
+        )
+    return val
+
+
+def _validate_ip_or_host(val: str, field_name: str) -> str:
+    v = val.strip()
+    try:
+        ipaddress.ip_address(v)
+        return v
+    except ValueError:
+        if not _HOST_RE.fullmatch(v) or len(v) > 253:
+            raise ValueError(f"{field_name} must be a valid IP address or hostname")
+        return v
+
+
+def _validate_acl_addr(val: str, field_name: str) -> str:
+    v = val.strip()
+    if v.lower() == "any":
+        return "any"
+    try:
+        if "/" in v:
+            ipaddress.IPv4Network(v, strict=False)
+        else:
+            ipaddress.IPv4Address(v)
+        return v
+    except ValueError as exc:
+        raise ValueError(f"{field_name} must be 'any', an IPv4 address, or IPv4/prefix") from exc
+
+
+class AdminStateEnum(str, Enum):
+    SHUTDOWN = "shutdown"
+    NO_SHUTDOWN = "no shutdown"
+
+
+class PortModeEnum(str, Enum):
+    ACCESS = "access"
+    TRUNK = "trunk"
+
+
+class SpeedEnum(str, Enum):
+    AUTO = "auto"
+    S10 = "10"
+    S100 = "100"
+    S1000 = "1000"
+    S10000 = "10000"
+
+
+class AclActionEnum(str, Enum):
+    PERMIT = "permit"
+    DENY = "deny"
+    DISCARD = "discard"
+    ACCEPT = "accept"
+    REJECT = "reject"
+
+
+class AclProtocolEnum(str, Enum):
+    IP = "ip"
+    TCP = "tcp"
+    UDP = "udp"
+    ICMP = "icmp"
+
+
+class GuidedVlanParams(BaseModel):
+    vlan_id: int = Field(..., ge=1, le=4094)
+    name: str = Field(..., min_length=1, max_length=64)
+    port: str | None = Field(None, max_length=64)
+    mode: PortModeEnum = PortModeEnum.ACCESS
+    allowed_vlans: str | None = Field(None, max_length=128)
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v: str) -> str:
+        if not _IDENT_RE.fullmatch(v):
+            raise ValueError("VLAN name may only contain letters, digits, and _ . - / :")
+        return v
+
+    @field_validator("port")
+    @classmethod
+    def check_port(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if not _IDENT_RE.fullmatch(v):
+            raise ValueError("port contains invalid characters")
+        return v
+
+    @field_validator("allowed_vlans")
+    @classmethod
+    def check_allowed_vlans(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        for part in v.split(","):
+            p = part.strip()
+            if not p.isdigit() or not (1 <= int(p) <= 4094):
+                raise ValueError(f"Invalid VLAN ID '{p}' in allowed_vlans (must be 1-4094)")
+        return v
+
+
+class GuidedInterfaceParams(BaseModel):
+    interface_name: str = Field(..., min_length=1, max_length=64)
+    description: str = Field("", max_length=128)
+    admin_state: AdminStateEnum = AdminStateEnum.NO_SHUTDOWN
+    speed: SpeedEnum = SpeedEnum.AUTO
+
+    @field_validator("interface_name")
+    @classmethod
+    def check_iface(cls, v: str) -> str:
+        if not _IDENT_RE.fullmatch(v):
+            raise ValueError("interface_name contains invalid characters")
+        return v
+
+    @field_validator("description")
+    @classmethod
+    def check_desc(cls, v: str) -> str:
+        return _validate_safe_text(v, "description", allow_empty=True)
+
+
+class GuidedRouteParams(BaseModel):
+    destination: str
+    netmask: str
+    next_hop: str
+    metric: int = Field(1, ge=1, le=255)
+    confirm_default_route: bool = False
+
+    @field_validator("next_hop")
+    @classmethod
+    def check_nh(cls, v: str) -> str:
+        try:
+            ipaddress.IPv4Address(v.strip())
+            return v.strip()
+        except ValueError as exc:
+            raise ValueError(f"Invalid next_hop IPv4 address '{v}'") from exc
+
+    @model_validator(mode="after")
+    def check_network_and_default(self) -> "GuidedRouteParams":
+        try:
+            net = ipaddress.IPv4Network((self.destination.strip(), self.netmask.strip()), strict=True)
+        except ValueError as exc:
+            raise ValueError(f"Invalid route network/netmask (host bits must be zero): {exc}") from exc
+        if str(net) == "0.0.0.0/0" and not self.confirm_default_route:
+            raise ValueError("Default route 0.0.0.0/0 requires confirm_default_route=true")
+        return self
+
+
+class GuidedAclParams(BaseModel):
+    acl_name: str = Field(..., min_length=1, max_length=64)
+    action: AclActionEnum = AclActionEnum.PERMIT
+    protocol: AclProtocolEnum = AclProtocolEnum.TCP
+    source: str = Field(..., min_length=1, max_length=64)
+    destination: str = Field(..., min_length=1, max_length=64)
+    port: int | None = Field(None, ge=1, le=65535)
+
+    @field_validator("acl_name")
+    @classmethod
+    def check_acl_name(cls, v: str) -> str:
+        if not _HOST_RE.fullmatch(v):
+            raise ValueError("acl_name may only contain letters, digits, _ . -")
+        return v
+
+    @field_validator("source", "destination")
+    @classmethod
+    def check_addrs(cls, v: str) -> str:
+        return _validate_acl_addr(v, "address")
+
+    @field_validator("port", mode="before")
+    @classmethod
+    def parse_port(cls, v: Any) -> Any:
+        if v is None or v == "" or str(v).lower() == "any":
+            return None
+        return v
+
+    @model_validator(mode="after")
+    def check_port_protocol(self) -> "GuidedAclParams":
+        if self.port is not None and self.protocol not in (AclProtocolEnum.TCP, AclProtocolEnum.UDP):
+            raise ValueError("port is only allowed when protocol is tcp or udp")
+        return self
+
+
+class GuidedServicesParams(BaseModel):
+    ntp_primary: str = Field(..., min_length=1, max_length=253)
+    ntp_secondary: str | None = Field(None, max_length=253)
+    dns_primary: str | None = Field(None, max_length=64)
+    syslog_host: str | None = Field(None, max_length=64)
+
+    @field_validator("ntp_primary")
+    @classmethod
+    def check_ntp1(cls, v: str) -> str:
+        return _validate_ip_or_host(v, "ntp_primary")
+
+    @field_validator("ntp_secondary")
+    @classmethod
+    def check_ntp2(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        return _validate_ip_or_host(v, "ntp_secondary")
+
+    @field_validator("dns_primary", "syslog_host")
+    @classmethod
+    def check_ip_only(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        try:
+            ipaddress.ip_address(v.strip())
+            return v.strip()
+        except ValueError as exc:
+            raise ValueError(f"Must be a valid IP address: '{v}'") from exc
+
+
+class GuidedHostnameParams(BaseModel):
+    hostname: str = Field(..., min_length=1, max_length=63)
+    banner_motd: str = Field("", max_length=255)
+
+    @field_validator("hostname")
+    @classmethod
+    def check_hostname(cls, v: str) -> str:
+        if not _HOST_RE.fullmatch(v):
+            raise ValueError("hostname may only contain letters, digits, _ . -")
+        return v
+
+    @field_validator("banner_motd")
+    @classmethod
+    def check_banner(cls, v: str) -> str:
+        return _validate_safe_text(v, "banner_motd", allow_empty=True)
+
+
+GUIDED_SCHEMA_MAP: dict[str, type[BaseModel]] = {
+    "vlan": GuidedVlanParams,
+    "interface": GuidedInterfaceParams,
+    "route": GuidedRouteParams,
+    "acl": GuidedAclParams,
+    "services": GuidedServicesParams,
+    "hostname": GuidedHostnameParams,
+}
+
+
+def validate_guided_params(feature: str, params: dict[str, Any] | None) -> BaseModel:
+    """Validate guided_feature and guided_params against strict per-feature Pydantic schemas."""
+    schema_cls = GUIDED_SCHEMA_MAP.get(feature)
+    if not schema_cls:
+        raise ValueError(f"Unsupported guided_feature '{feature}'")
+    return schema_cls.model_validate(params or {})
 
 
 # ── ConfigTemplate Schemas ───────────────────────────────────────

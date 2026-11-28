@@ -9,12 +9,16 @@ Provides:
 """
 
 import difflib
+import hashlib
+import ipaddress
+import re
 from typing import Any
 
 import jinja2
 from jinja2 import sandbox as jinja2_sandbox
 
 from app.core.logging import get_logger
+from app.schemas.config_job import validate_guided_params
 
 logger = get_logger("template_engine")
 
@@ -121,6 +125,11 @@ class TemplateEngine:
         Raises ValueError with descriptive context if undefined variables or syntax errors occur.
         """
         variables = variables or {}
+        for k, val in variables.items():
+            if str(k).startswith("_"):
+                raise ValueError(f"Reserved template variable '{k}' starting with '_' is not allowed")
+            if isinstance(val, str) and any(ord(ch) < 32 or ord(ch) == 127 for ch in val):
+                raise ValueError(f"Template variable '{k}' contains disallowed newline or control characters")
         try:
             template = self.env.from_string(template_content)
             rendered = template.render(**variables)
@@ -174,76 +183,119 @@ class TemplateEngine:
         return "".join(diff)
 
 
-def normalize_interface_name(vendor: str, raw_port: str) -> str:
-    """
-    Translate interface names across network switch vendors for mixed-vendor bulk jobs.
-    Examples:
-      - 'GigabitEthernet0/1' -> 'GigabitEthernet0/0/1' (Huawei), 'ge-0/0/1' (Juniper)
-      - 'TenGigabitEthernet0/1' or 'XGigabitEthernet0/1' -> 'XGigabitEthernet0/0/1' (Huawei), 'xe-0/0/1' (Juniper)
-      - '24' -> 'GigabitEthernet0/0/24' (Huawei), 'ge-0/0/24' (Juniper), 'GigabitEthernet0/24' (Cisco)
-    """
-    import re
+SUPPORTED_GUIDED_VENDORS = {
+    "cisco_ios",
+    "cisco_xe",
+    "cisco_xr",
+    "cisco_nxos",
+    "arista_eos",
+    "huawei_vrp",
+    "huawei",
+    "juniper_junos",
+    "juniper",
+}
 
+_HUAWEI_IFACE_RE = re.compile(
+    r"^(?:(?:GigabitEthernet|XGigabitEthernet|Ethernet|Eth-Trunk|MEth)\d+/\d+/\d+(?:\.\d+)?|(?:Vlanif|LoopBack)\d+)\Z"
+)
+_JUNOS_IFACE_RE = re.compile(
+    r"^(?:(?:ge|xe|et|ae)-\d+/\d+/\d+(?:\.\d+)?|(?:lo0|irb)(?:\.\d+)?)\Z"
+)
+_CISCO_IFACE_RE = re.compile(
+    r"^(?:GigabitEthernet|FastEthernet|TenGigabitEthernet|TwentyFiveGigE|FortyGigabitEthernet|HundredGigE|"
+    r"Ethernet|Port-channel|Vlan|Loopback|Gi|Fa|Te|Eth|Po)\d+(?:/\d+)*(?:\.\d+)?\Z"
+)
+
+
+def validate_vendor_interface(vendor: str, raw_port: str) -> str:
+    """
+    Strictly validate an interface name against the target vendor's naming format (N11).
+    Does NOT silently rewrite across vendors.
+    """
     port = (raw_port or "").strip()
     if not port:
         return ""
+    v = (vendor or "").lower().strip()
+    if v in ("huawei_vrp", "huawei"):
+        if not _HUAWEI_IFACE_RE.fullmatch(port):
+            raise ValueError(
+                f"Interface '{port}' does not match Huawei VRP format (e.g., GigabitEthernet0/0/1, XGigabitEthernet0/0/1)"
+            )
+        return port
+    if v in ("juniper_junos", "juniper"):
+        if not _JUNOS_IFACE_RE.fullmatch(port):
+            raise ValueError(
+                f"Interface '{port}' does not match Juniper Junos format (e.g., ge-0/0/1, xe-0/0/1)"
+            )
+        return port
+    if v in ("cisco_ios", "cisco_xe", "cisco_xr", "cisco_nxos", "arista_eos"):
+        if not _CISCO_IFACE_RE.fullmatch(port):
+            raise ValueError(
+                f"Interface '{port}' does not match Cisco/Arista format (e.g., GigabitEthernet0/1, Ethernet1)"
+            )
+        return port
+    raise ValueError(f"Guided Builder does not support interface validation for vendor '{vendor}'")
 
-    v = (vendor or "cisco_ios").lower().strip()
-    is_juniper = v in ("juniper_junos", "juniper")
-    is_huawei = v in ("huawei_vrp", "huawei", "hp_comware")
 
-    # Plain number like "1" or "24"
-    if re.fullmatch(r"\d+", port):
-        if is_juniper:
-            return f"ge-0/0/{port}"
-        if is_huawei:
-            return f"GigabitEthernet0/0/{port}"
-        return f"GigabitEthernet0/{port}"
+def verify_interface_exists_in_backup(interface_name: str, backup_text: str | None) -> None:
+    """Fail early if a device has a latest backup and the target interface does not appear in it."""
+    if not backup_text or not interface_name:
+        return
+    # Look for 'interface <name>' (Cisco/Huawei/Arista) or '<name>' (Junos)
+    pattern = re.compile(rf"(?:^|\s)(?:interface\s+)?{re.escape(interface_name)}(?:\s|\{{|$)", re.IGNORECASE | re.MULTILINE)
+    if not pattern.search(backup_text):
+        raise ValueError(
+            f"Interface '{interface_name}' was not found in the device's latest configuration backup"
+        )
 
-    # 10G patterns: XGigabitEthernet0/1, TenGigabitEthernet0/1, xe-0/0/1
-    m_10g = re.match(r"^(?:x?gigabitethernet|tengigabitethernet|te|xge|xe-)(?:(\d+)/)?(?:(\d+)/)?(\d+)$", port, re.I)
-    is_10g = bool(re.match(r"^(?:xgigabitethernet|tengigabitethernet|xge|te|xe-)", port, re.I))
-    if is_10g and m_10g:
-        num = m_10g.group(3)
-        slot = m_10g.group(1) or "0"
-        sub = m_10g.group(2) or "0"
-        if is_juniper:
-            return f"xe-{slot}/{sub}/{num}"
-        if is_huawei:
-            return f"XGigabitEthernet{slot}/{sub}/{num}"
-        return f"TenGigabitEthernet{slot}/{num}" if m_10g.group(2) is None else f"TenGigabitEthernet{slot}/{sub}/{num}"
 
-    # 1G patterns: GigabitEthernet0/1, GigabitEthernet0/0/1, Gi0/1, ge-0/0/1
-    m_1g = re.match(r"^(?:gigabitethernet|gi|ge-)(?:(\d+)/)?(?:(\d+)/)?(\d+)$", port, re.I)
-    if m_1g:
-        num = m_1g.group(3)
-        slot = m_1g.group(1) or "0"
-        has_mid = m_1g.group(2) is not None
-        mid = m_1g.group(2) or "0"
-        if is_juniper:
-            return f"ge-{slot}/{mid}/{num}"
-        if is_huawei:
-            return f"GigabitEthernet{slot}/{mid}/{num}"
-        return f"GigabitEthernet{slot}/{mid}/{num}" if (has_mid and slot != "0") else f"GigabitEthernet{slot}/{num}"
+def _format_acl_addr_cisco(addr: str) -> str:
+    if addr == "any":
+        return "any"
+    if "/" in addr:
+        net = ipaddress.IPv4Network(addr, strict=False)
+        return f"{net.network_address} {net.hostmask}"
+    return f"host {addr}"
 
-    return port
+
+def _format_acl_addr_huawei(addr: str) -> str:
+    if addr == "any":
+        return "any"
+    if "/" in addr:
+        net = ipaddress.IPv4Network(addr, strict=False)
+        return f"{net.network_address} {net.hostmask}"
+    return f"{addr} 0"
+
+
+def _format_acl_addr_junos(addr: str) -> str | None:
+    if addr == "any":
+        return None
+    if "/" in addr:
+        return str(ipaddress.IPv4Network(addr, strict=False))
+    return f"{addr}/32"
 
 
 def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) -> str:
     """
-    Render Guided Builder parameters into vendor-native CLI commands per device.
-    Supports mixed-vendor bulk operations (Huawei VRP, Juniper Junos, Cisco/Arista/HP).
+    Validate and render Guided Builder parameters into vendor-native CLI commands per device.
+    Raises ValueError for invalid inputs, unsupported vendors/features, or invalid interfaces.
     """
-    v = (vendor or "cisco_ios").lower().strip()
+    v = (vendor or "").lower().strip()
+    if v not in SUPPORTED_GUIDED_VENDORS:
+        raise ValueError(
+            f"Guided Builder does not support vendor '{vendor}'. Use a Jinja2 template or Raw CLI instead."
+        )
+
+    validated = validate_guided_params(feature, params)
     is_juniper = v in ("juniper_junos", "juniper")
-    is_huawei = v in ("huawei_vrp", "huawei", "hp_comware")
+    is_huawei = v in ("huawei_vrp", "huawei")
 
     if feature == "vlan":
-        vlan_id = str(params.get("vlan_id", "100")).strip()
-        name = (params.get("name") or f"VLAN_{vlan_id}").strip()
-        port = normalize_interface_name(v, params.get("port") or "")
-        mode = params.get("mode", "access")
-        allowed_vlans = (params.get("allowed_vlans") or vlan_id).strip()
+        vlan_id = str(validated.vlan_id)
+        name = validated.name
+        port = validate_vendor_interface(v, validated.port) if validated.port else ""
+        mode = validated.mode.value
+        allowed_vlans = validated.allowed_vlans or vlan_id
 
         if is_juniper:
             lines = [f"set vlans {name} vlan-id {vlan_id}"]
@@ -271,10 +323,10 @@ def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) ->
         return "\n".join(lines)
 
     if feature == "interface":
-        iface = normalize_interface_name(v, params.get("interface_name") or "")
-        desc = (params.get("description") or "").strip()
-        admin_state = params.get("admin_state", "no shutdown")
-        speed = params.get("speed", "auto")
+        iface = validate_vendor_interface(v, validated.interface_name)
+        desc = validated.description
+        admin_state = validated.admin_state.value
+        speed = validated.speed.value
 
         if is_juniper:
             lines = [f'set interfaces {iface} description "{desc}"']
@@ -286,87 +338,103 @@ def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) ->
         if is_huawei:
             admin_cmd = "shutdown" if admin_state == "shutdown" else "undo shutdown"
             lines = [f"interface {iface}", f" description {desc}", f" {admin_cmd}"]
-            if speed and speed != "auto":
+            if speed != "auto":
                 lines.append(f" speed {speed}")
             lines.append(" quit")
             return "\n".join(lines)
         lines = [f"interface {iface}", f" description {desc}", f" {admin_state}"]
-        if speed and speed != "auto":
+        if speed != "auto":
             lines.append(f" speed {speed}")
         lines.append("exit")
         return "\n".join(lines)
 
     if feature == "route":
-        dest = (params.get("destination") or "").strip()
-        mask = (params.get("netmask") or "").strip()
-        nh = (params.get("next_hop") or "").strip()
-        metric = str(params.get("metric") or "1").strip()
+        net = ipaddress.IPv4Network((validated.destination.strip(), validated.netmask.strip()), strict=True)
         if is_juniper:
-            return f"set routing-options static route {dest}/{mask} next-hop {nh}"
+            return f"set routing-options static route {net} next-hop {validated.next_hop}"
         if is_huawei:
-            return f"ip route-static {dest} {mask} {nh}"
-        return f"ip route {dest} {mask} {nh} {metric}"
+            return f"ip route-static {net.network_address} {net.netmask} {validated.next_hop}"
+        return f"ip route {net.network_address} {net.netmask} {validated.next_hop} {validated.metric}"
 
     if feature == "acl":
-        name = (params.get("acl_name") or "ACL_NOC").strip()
-        action = params.get("action", "permit")
-        proto = params.get("protocol", "ip")
-        src = (params.get("source") or "any").strip()
-        dst = (params.get("destination") or "any").strip()
-        port = (params.get("port") or "").strip()
+        name = validated.acl_name
+        action = validated.action.value
+        proto = validated.protocol.value
+        src = validated.source
+        dst = validated.destination
+        port = validated.port
+
         if is_juniper:
-            return (
-                f"set firewall family inet filter {name} term 10 from source-address {src}\n"
-                f"set firewall family inet filter {name} term 10 then {action}"
-            )
+            if action not in ("accept", "discard", "reject"):
+                raise ValueError(f"Juniper Junos ACL requires action 'accept', 'discard', or 'reject' (got '{action}')")
+            term_hash = hashlib.sha256(f"{name}:{action}:{proto}:{src}:{dst}:{port}".encode()).hexdigest()[:8]
+            term_name = f"term_{term_hash}"
+            lines = []
+            if proto != "ip":
+                lines.append(f"set firewall family inet filter {name} term {term_name} from protocol {proto}")
+            j_src = _format_acl_addr_junos(src)
+            if j_src:
+                lines.append(f"set firewall family inet filter {name} term {term_name} from source-address {j_src}")
+            j_dst = _format_acl_addr_junos(dst)
+            if j_dst:
+                lines.append(f"set firewall family inet filter {name} term {term_name} from destination-address {j_dst}")
+            if port is not None:
+                lines.append(f"set firewall family inet filter {name} term {term_name} from destination-port {port}")
+            lines.append(f"set firewall family inet filter {name} term {term_name} then {action}")
+            return "\n".join(lines)
+
+        if action not in ("permit", "deny"):
+            raise ValueError(f"{vendor} ACL requires action 'permit' or 'deny' (got '{action}')")
+
         if is_huawei:
-            return f"acl name {name} advance\n rule {action} {proto} source {src} destination {dst}\n quit"
-        rule = f" {action} {proto} {src} {dst}"
-        if port and port != "any":
+            h_src = _format_acl_addr_huawei(src)
+            h_dst = _format_acl_addr_huawei(dst)
+            rule = f" rule {action} {proto} source {h_src} destination {h_dst}"
+            if port is not None:
+                rule += f" destination-port eq {port}"
+            return f"acl name {name} advance\n{rule}\n quit"
+
+        c_src = _format_acl_addr_cisco(src)
+        c_dst = _format_acl_addr_cisco(dst)
+        rule = f" {action} {proto} {c_src} {c_dst}"
+        if port is not None:
             rule += f" eq {port}"
         return f"ip access-list extended {name}\n{rule}\nexit"
 
     if feature == "services":
-        ntp1 = (params.get("ntp_primary") or "").strip()
-        ntp2 = (params.get("ntp_secondary") or "").strip()
-        dns = (params.get("dns_primary") or "").strip()
-        syslog = (params.get("syslog_host") or "").strip()
         lines = []
         if is_juniper:
-            if ntp1:
-                lines.append(f"set system ntp server {ntp1}")
-            if dns:
-                lines.append(f"set system name-server {dns}")
-            if syslog:
-                lines.append(f"set system syslog host {syslog} any any")
+            lines.append(f"set system ntp server {validated.ntp_primary}")
+            if validated.dns_primary:
+                lines.append(f"set system name-server {validated.dns_primary}")
+            if validated.syslog_host:
+                lines.append(f"set system syslog host {validated.syslog_host} any any")
             return "\n".join(lines)
         if is_huawei:
-            if ntp1:
-                lines.append(f"ntp-service unicast-server {ntp1}")
-            if ntp2:
-                lines.append(f"ntp-service unicast-server {ntp2}")
-            if dns:
-                lines.append(f"dns server {dns}")
-            if syslog:
-                lines.append(f"info-center loghost {syslog}")
+            lines.append(f"ntp-service unicast-server {validated.ntp_primary}")
+            if validated.ntp_secondary:
+                lines.append(f"ntp-service unicast-server {validated.ntp_secondary}")
+            if validated.dns_primary:
+                lines.append(f"dns server {validated.dns_primary}")
+            if validated.syslog_host:
+                lines.append(f"info-center loghost {validated.syslog_host}")
             return "\n".join(lines)
-        if ntp1:
-            lines.append(f"ntp server {ntp1}")
-        if ntp2:
-            lines.append(f"ntp server {ntp2}")
-        if dns:
-            lines.append(f"ip name-server {dns}")
-        if syslog:
-            lines.append(f"logging host {syslog}")
+        lines.append(f"ntp server {validated.ntp_primary}")
+        if validated.ntp_secondary:
+            lines.append(f"ntp server {validated.ntp_secondary}")
+        if validated.dns_primary:
+            lines.append(f"ip name-server {validated.dns_primary}")
+        if validated.syslog_host:
+            lines.append(f"logging host {validated.syslog_host}")
         return "\n".join(lines)
 
     if feature == "hostname":
-        host = (params.get("hostname") or "").strip()
-        banner = (params.get("banner_motd") or "").strip()
+        host = validated.hostname
+        banner = validated.banner_motd
         if is_juniper:
             return f"set system host-name {host}"
         if is_huawei:
-            return f'sysname {host}\nheader shell information "{banner}"'
-        return f"hostname {host}\nbanner motd #\n{banner}\n#"
+            return f'sysname {host}\nheader shell information "{banner}"' if banner else f"sysname {host}"
+        return f"hostname {host}\nbanner motd #\n{banner}\n#" if banner else f"hostname {host}"
 
-    return ""
+    raise ValueError(f"Unsupported guided_feature '{feature}'")

@@ -196,7 +196,23 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                         db.commit()
                         continue
                 elif guided_feature and guided_params is not None:
-                    rendered_config = render_guided_commands(device.vendor, guided_feature, guided_params)
+                    try:
+                        rendered_config = render_guided_commands(device.vendor, guided_feature, guided_params)
+                    except Exception as exc:
+                        logger.error(f"Guided command validation/rendering failed for {device.hostname}: {exc}")
+                        db.add(ConfigResult(
+                            job_id=job.id,
+                            device_id=device.id,
+                            status="failed",
+                            rendered_config="",
+                            output_log="",
+                            error_message=f"Guided validation failed: {exc}",
+                            execution_duration_ms=0,
+                            executed_at=datetime.now(timezone.utc),
+                        ))
+                        job.failed_count += 1
+                        db.commit()
+                        continue
                 else:
                     rendered_config = job.raw_commands or ""
 
