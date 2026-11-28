@@ -26,6 +26,15 @@ export const DevicesPage = () => {
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkCredId, setBulkCredId] = useState('');
   const [assigningCred, setAssigningCred] = useState(false);
+  const [credModalOpen, setCredModalOpen] = useState(false);
+  const [savingCred, setSavingCred] = useState(false);
+  const [newCred, setNewCred] = useState({
+    name: '',
+    username: '',
+    password: '',
+    enable_secret: '',
+    set_as_default: true,
+  });
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [search, setSearch] = useState('');
@@ -105,6 +114,39 @@ export const DevicesPage = () => {
       toast.success(newId ? 'Default fallback SSH credential updated' : 'Default fallback SSH credential cleared');
     } catch (err) {
       toast.error('Failed updating default credential: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleCreateCredential = async (e) => {
+    e.preventDefault();
+    if (!newCred.name.trim() || !newCred.username.trim() || !newCred.password) {
+      toast.error('Name, SSH Username, and SSH Password are required');
+      return;
+    }
+    setSavingCred(true);
+    try {
+      const res = await credentialsApi.create({
+        name: newCred.name.trim(),
+        username: newCred.username.trim(),
+        password: newCred.password,
+        enable_secret: newCred.enable_secret || null,
+      });
+      const created = res.data;
+      if (newCred.set_as_default && created?.id) {
+        await credentialsApi.setDefault(created.id);
+        setDefaultCredId(String(created.id));
+      }
+      const credListRes = await credentialsApi.list();
+      const creds = Array.isArray(credListRes.data) ? credListRes.data : [];
+      setCredentials(creds);
+      if (created?.id) setBulkCredId(String(created.id));
+      toast.success(`SSH Credential '${created.name}' saved to Vault`);
+      setCredModalOpen(false);
+      setNewCred({ name: '', username: '', password: '', enable_secret: '', set_as_default: true });
+    } catch (err) {
+      toast.error('Failed creating credential: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSavingCred(false);
     }
   };
 
@@ -316,6 +358,13 @@ export const DevicesPage = () => {
               </option>
             ))}
           </select>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={() => setCredModalOpen(true)}
+            title="Add a new SSH credential to the encrypted Vault"
+          >
+            + Add SSH Credential
+          </button>
         </div>
 
         {selectedIds.length > 0 && (
@@ -473,6 +522,82 @@ export const DevicesPage = () => {
           </tbody>
         </table>
       </div>
+
+      {/* ── Add SSH Credential Modal ───────────────────────────────── */}
+      <Modal
+        isOpen={credModalOpen}
+        onClose={() => setCredModalOpen(false)}
+        title="Add SSH Credential to Vault"
+        maxWidth="460px"
+      >
+        <form onSubmit={handleCreateCredential} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
+              Credential Name *
+            </label>
+            <input
+              className="input"
+              placeholder="e.g. Huawei-10G-SSH or Campus-Switches"
+              value={newCred.name}
+              onChange={(e) => setNewCred({ ...newCred, name: e.target.value })}
+              required
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
+              SSH Username *
+            </label>
+            <input
+              className="input"
+              placeholder="e.g. nocadmin"
+              value={newCred.username}
+              onChange={(e) => setNewCred({ ...newCred, username: e.target.value })}
+              required
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
+              SSH Password *
+            </label>
+            <input
+              type="password"
+              className="input"
+              placeholder="Switch SSH password"
+              value={newCred.password}
+              onChange={(e) => setNewCred({ ...newCred, password: e.target.value })}
+              required
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
+              Enable Secret (Optional — Cisco IOS)
+            </label>
+            <input
+              type="password"
+              className="input"
+              placeholder="Leave blank for Huawei / modern switches"
+              value={newCred.enable_secret}
+              onChange={(e) => setNewCred({ ...newCred, enable_secret: e.target.value })}
+            />
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={newCred.set_as_default}
+              onChange={(e) => setNewCred({ ...newCred, set_as_default: e.target.checked })}
+            />
+            <span>Set as Default Fallback SSH Credential for all unassigned switches</span>
+          </label>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setCredModalOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={savingCred}>
+              {savingCred ? 'Saving...' : 'Save Credential'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* ── Backups Drawer / Modal ─────────────────────────────────── */}
       <Modal
