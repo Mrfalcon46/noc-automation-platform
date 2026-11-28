@@ -33,6 +33,39 @@ from app.tasks.config_tasks import execute_config_job_task
 router = APIRouter()
 
 
+def _classify_job_type(job: ConfigJob) -> str:
+    """Derive a human-readable job type label (Port Shutdown, VLAN, Rollback, etc.)."""
+    vars_dict = job.variables or {}
+    if vars_dict.get("_is_rollback"):
+        return "1-Click Rollback"
+    feat = vars_dict.get("_guided_feature")
+    params = vars_dict.get("_guided_params") or {}
+    if feat == "interface":
+        return "Port Shutdown" if params.get("admin_state") == "shutdown" else "Port Unshut / Config"
+    if feat == "vlan":
+        return f"VLAN {params.get('vlan_id', '')}".strip()
+    if feat == "route":
+        return "Static Route"
+    if feat == "acl":
+        return "ACL Security Rule"
+    if feat == "services":
+        return "NTP / DNS / Syslog"
+    if feat == "hostname":
+        return "Hostname & Banner"
+    if job.template:
+        return f"Template: {job.template.name}"
+    raw = (job.raw_commands or "").lower()
+    if "shutdown" in raw:
+        return "Port Unshut / Enable" if ("undo shutdown" in raw or "no shutdown" in raw) else "Port Shutdown"
+    if "vlan " in raw:
+        return "VLAN Provisioning"
+    if "ip route" in raw:
+        return "Static Route"
+    if "sysname " in raw or "hostname " in raw:
+        return "Hostname Change"
+    return "Custom CLI"
+
+
 @router.get("", response_model=list[ConfigJobResponse])
 async def list_config_jobs(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -41,10 +74,14 @@ async def list_config_jobs(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
 ):
-    """List configuration push jobs with eager-loaded results."""
+    """List configuration push jobs with operator, switch, and job-type metadata."""
     query = (
         select(ConfigJob)
-        .options(selectinload(ConfigJob.results))
+        .options(
+            selectinload(ConfigJob.results),
+            selectinload(ConfigJob.created_by),
+            selectinload(ConfigJob.template),
+        )
         .order_by(ConfigJob.created_at.desc())
     )
     if status:
@@ -52,7 +89,26 @@ async def list_config_jobs(
 
     query = query.offset(skip).limit(limit)
     result = await db.execute(query)
-    return result.scalars().all()
+    jobs = result.scalars().all()
+
+    # Batch-resolve target device hostnames/IPs
+    dev_ids = {r.device_id for j in jobs for r in (j.results or []) if r.device_id}
+    dev_map: dict[int, str] = {}
+    if dev_ids:
+        devs_res = await db.execute(select(Device).where(Device.id.in_(dev_ids)))
+        for d in devs_res.scalars().all():
+            dev_map[d.id] = f"{d.hostname} ({d.ip_address})" if d.hostname != d.ip_address else d.ip_address
+
+    enriched = []
+    for j in jobs:
+        item = ConfigJobResponse.model_validate(j)
+        if j.created_by:
+            item.created_by_name = j.created_by.full_name
+            item.created_by_email = j.created_by.email
+        item.job_type_label = _classify_job_type(j)
+        item.target_devices = [dev_map.get(r.device_id, f"Device #{r.device_id}") for r in (j.results or [])]
+        enriched.append(item)
+    return enriched
 
 
 @router.post("", response_model=ConfigJobResponse, status_code=status.HTTP_202_ACCEPTED)

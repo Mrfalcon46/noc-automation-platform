@@ -55,6 +55,10 @@ export const ConfigWizardPage = () => {
   const [diffText, setDiffText] = useState('');
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [rollbackLoading, setRollbackLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState('wizard'); // 'wizard' | 'history'
+  const [historyJobs, setHistoryJobs] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [selectedHistoryJob, setSelectedHistoryJob] = useState(null);
 
   // ── Guided Feature Builder State ────────────────────────────────
   const [guidedFeature, setGuidedFeature] = useState('vlan');
@@ -118,6 +122,24 @@ export const ConfigWizardPage = () => {
       setDefaultCredentialId(res.data?.credential_id || null);
     }).catch(() => {});
   }, [singleTargetId]);
+
+  const fetchHistory = async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await configJobsApi.list({ limit: 50 });
+      setHistoryJobs(Array.isArray(res.data) ? res.data : []);
+    } catch {
+      setHistoryJobs([]);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'history') {
+      fetchHistory();
+    }
+  }, [activeTab]);
 
   const singleTargetDevice = singleTargetId
     ? devices.find((d) => d.id === singleTargetId)
@@ -520,18 +542,153 @@ export const ConfigWizardPage = () => {
               : 'Multi-vendor Jinja2 template deployment and transactional execution'}
           </p>
         </div>
-        {isSingleDeviceMode && (
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
-            <Link to="/devices" className="btn btn-secondary" title="Return to Device Inventory">
-              <ArrowLeft size={15} />
-              <span>Device Inventory</span>
-            </Link>
-            <Link to="/config-wizard" className="btn btn-secondary" title="Switch to Multi-Device Bulk Push Mode">
-              <span>Bulk Mode</span>
-            </Link>
+        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', background: '#f1ede6', padding: '4px', borderRadius: '8px', gap: '4px', border: '1px solid var(--border-subtle)' }}>
+            <button
+              type="button"
+              className={`btn ${activeTab === 'wizard' ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ fontSize: '0.82rem', padding: '0.35rem 0.85rem' }}
+              onClick={() => setActiveTab('wizard')}
+            >
+              <Terminal size={14} /> New Configuration
+            </button>
+            <button
+              type="button"
+              className={`btn ${activeTab === 'history' ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ fontSize: '0.82rem', padding: '0.35rem 0.85rem' }}
+              onClick={() => setActiveTab('history')}
+            >
+              <Clock size={14} /> Configuration History
+            </button>
           </div>
-        )}
+          {isSingleDeviceMode && (
+            <>
+              <Link to="/devices" className="btn btn-secondary" title="Return to Device Inventory">
+                <ArrowLeft size={15} />
+                <span>Device Inventory</span>
+              </Link>
+              <Link to="/config-wizard" className="btn btn-secondary" title="Switch to Multi-Device Bulk Push Mode">
+                <span>Bulk Mode</span>
+              </Link>
+            </>
+          )}
+        </div>
       </div>
+
+      {/* ── Configuration History & Audit Log Tab ─────────────────── */}
+      {activeTab === 'history' && (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <div>
+              <h3 style={{ fontSize: '1.15rem', color: 'var(--text-main)' }}>Configuration Execution History</h3>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                Audit trail of who performed each change, when, on which switch, and what action was executed.
+              </p>
+            </div>
+            <button className="btn btn-secondary btn-sm" onClick={fetchHistory} disabled={loadingHistory}>
+              {loadingHistory ? 'Refreshing...' : 'Refresh History'}
+            </button>
+          </div>
+
+          <div className="table-container">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Operator (Who)</th>
+                  <th>Job Type</th>
+                  <th>Switch(es)</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyJobs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-dim)' }}>
+                      {loadingHistory ? 'Loading configuration history...' : 'No configuration jobs recorded yet.'}
+                    </td>
+                  </tr>
+                ) : (
+                  historyJobs.map((h) => {
+                    const firstBackupId = (h.results || []).find((r) => r.backup_id)?.backup_id;
+                    return (
+                      <tr key={h.id}>
+                        <td style={{ fontSize: '0.82rem', whiteSpace: 'nowrap' }}>
+                          {h.created_at ? new Date(h.created_at).toLocaleString() : '—'}
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{h.created_by_name || 'System'}</div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>{h.created_by_email || ''}</div>
+                        </td>
+                        <td>
+                          <span className="badge badge-info" style={{ textTransform: 'none' }}>
+                            {h.job_type_label || 'Custom CLI'}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: '0.82rem', maxWidth: '240px' }}>
+                          {(h.target_devices && h.target_devices.length > 0)
+                            ? h.target_devices.join(', ')
+                            : `${h.total_devices} switch(es)`}
+                        </td>
+                        <td>
+                          <span className={`badge ${h.status === 'completed' ? 'badge-ok' : h.status === 'failed' ? 'badge-crit' : 'badge-warn'}`}>
+                            {h.status} ({h.success_count}/{h.total_devices})
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setSelectedHistoryJob(selectedHistoryJob?.id === h.id ? null : h)}
+                            >
+                              {selectedHistoryJob?.id === h.id ? 'Hide Log' : 'View Log'}
+                            </button>
+                            {firstBackupId && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  setActiveTab('wizard');
+                                  setCurrentStep(4);
+                                  handleRollback(firstBackupId);
+                                }}
+                                disabled={rollbackLoading}
+                                style={{ color: 'var(--status-warning)' }}
+                              >
+                                ↺ Rollback
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {selectedHistoryJob && (
+            <div style={{ marginTop: '1.25rem' }}>
+              <LiveTerminal
+                title={`Job #${selectedHistoryJob.id} (${selectedHistoryJob.job_type_label}) — Executed by ${selectedHistoryJob.created_by_email || 'System'}`}
+                output={
+                  (selectedHistoryJob.results || []).length > 0
+                    ? selectedHistoryJob.results
+                        .map((r) => `=== Device #${r.device_id} [${r.status.toUpperCase()}] (${r.execution_duration_ms || 0}ms) ===\n${r.rendered_config || ''}\n${r.error_message ? '\nERROR: ' + r.error_message : ''}\n${r.output_log || ''}`)
+                        .join('\n\n')
+                    : selectedHistoryJob.raw_commands || 'No output recorded.'
+                }
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'wizard' && (
+      <>
 
       {/* ── Single Device Context Indicator ─────────────────────────── */}
       {isSingleDeviceMode && singleTargetDevice && (
@@ -1431,6 +1588,8 @@ export const ConfigWizardPage = () => {
             </button>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

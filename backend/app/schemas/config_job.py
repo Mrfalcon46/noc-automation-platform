@@ -44,6 +44,10 @@ class ConfigTemplatePreviewResponse(BaseModel):
 class ConfigTemplateResponse(ConfigTemplateBase):
     id: int
     created_by_id: int | None = None
+    created_by_name: str | None = None
+    created_by_email: str | None = None
+    job_type_label: str | None = None
+    target_devices: list[str] | None = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -125,6 +129,10 @@ class ConfigJobResponse(BaseModel):
     success_count: int
     failed_count: int
     created_by_id: int | None = None
+    created_by_name: str | None = None
+    created_by_email: str | None = None
+    job_type_label: str | None = None
+    target_devices: list[str] | None = Field(default_factory=list)
     created_at: datetime
     started_at: datetime | None = None
     completed_at: datetime | None = None
