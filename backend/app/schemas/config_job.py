@@ -86,6 +86,8 @@ class ConfigJobCreate(BaseModel):
     variables: dict | None = Field(default_factory=dict)
     stop_on_failure: bool = False
     credential_id: int | None = None
+    guided_feature: str | None = None
+    guided_params: dict | None = None
 
 
 class ConfigDiffPreviewRequest(BaseModel):
@@ -93,6 +95,8 @@ class ConfigDiffPreviewRequest(BaseModel):
     template_id: int | None = None
     raw_commands: str | None = None
     variables: dict = Field(default_factory=dict)
+    guided_feature: str | None = None
+    guided_params: dict | None = None
 
 
 class ConfigDiffPreviewResponse(BaseModel):

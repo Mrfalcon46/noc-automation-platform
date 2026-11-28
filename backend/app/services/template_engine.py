@@ -172,3 +172,146 @@ class TemplateEngine:
             lineterm="\n",
         )
         return "".join(diff)
+
+
+def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) -> str:
+    """
+    Render Guided Builder parameters into vendor-native CLI commands per device.
+    Supports mixed-vendor bulk operations (Huawei VRP, Juniper Junos, Cisco/Arista/HP).
+    """
+    v = (vendor or "cisco_ios").lower().strip()
+    is_juniper = v in ("juniper_junos", "juniper")
+    is_huawei = v in ("huawei_vrp", "huawei", "hp_comware")
+
+    if feature == "vlan":
+        vlan_id = str(params.get("vlan_id", "100")).strip()
+        name = (params.get("name") or f"VLAN_{vlan_id}").strip()
+        port = (params.get("port") or "").strip()
+        mode = params.get("mode", "access")
+        allowed_vlans = (params.get("allowed_vlans") or vlan_id).strip()
+
+        if is_juniper:
+            lines = [f"set vlans {name} vlan-id {vlan_id}"]
+            if port:
+                lines.append(f"set interfaces {port} unit 0 family ethernet-switching vlan members {name}")
+            return "\n".join(lines)
+        if is_huawei:
+            lines = [f"vlan {vlan_id}", f" description {name}", " quit"]
+            if port:
+                lines.append(f"interface {port}")
+                if mode == "access":
+                    lines.extend([" port link-type access", f" port default vlan {vlan_id}"])
+                else:
+                    lines.extend([" port link-type trunk", f" port trunk allow-pass vlan {allowed_vlans.replace(',', ' ')}"])
+                lines.extend([" undo shutdown", " quit"])
+            return "\n".join(lines)
+        lines = [f"vlan {vlan_id}", f" name {name}", "exit"]
+        if port:
+            lines.append(f"interface {port}")
+            if mode == "access":
+                lines.extend([" switchport mode access", f" switchport access vlan {vlan_id}"])
+            else:
+                lines.extend([" switchport mode trunk", f" switchport trunk allowed vlan {allowed_vlans}"])
+            lines.extend([" no shutdown", "exit"])
+        return "\n".join(lines)
+
+    if feature == "interface":
+        iface = (params.get("interface_name") or "").strip()
+        desc = (params.get("description") or "").strip()
+        admin_state = params.get("admin_state", "no shutdown")
+        speed = params.get("speed", "auto")
+
+        if is_juniper:
+            lines = [f'set interfaces {iface} description "{desc}"']
+            if admin_state == "shutdown":
+                lines.append(f"set interfaces {iface} disable")
+            else:
+                lines.append(f"delete interfaces {iface} disable")
+            return "\n".join(lines)
+        if is_huawei:
+            admin_cmd = "shutdown" if admin_state == "shutdown" else "undo shutdown"
+            lines = [f"interface {iface}", f" description {desc}", f" {admin_cmd}"]
+            if speed and speed != "auto":
+                lines.append(f" speed {speed}")
+            lines.append(" quit")
+            return "\n".join(lines)
+        lines = [f"interface {iface}", f" description {desc}", f" {admin_state}"]
+        if speed and speed != "auto":
+            lines.append(f" speed {speed}")
+        lines.append("exit")
+        return "\n".join(lines)
+
+    if feature == "route":
+        dest = (params.get("destination") or "").strip()
+        mask = (params.get("netmask") or "").strip()
+        nh = (params.get("next_hop") or "").strip()
+        metric = str(params.get("metric") or "1").strip()
+        if is_juniper:
+            return f"set routing-options static route {dest}/{mask} next-hop {nh}"
+        if is_huawei:
+            return f"ip route-static {dest} {mask} {nh}"
+        return f"ip route {dest} {mask} {nh} {metric}"
+
+    if feature == "acl":
+        name = (params.get("acl_name") or "ACL_NOC").strip()
+        action = params.get("action", "permit")
+        proto = params.get("protocol", "ip")
+        src = (params.get("source") or "any").strip()
+        dst = (params.get("destination") or "any").strip()
+        port = (params.get("port") or "").strip()
+        if is_juniper:
+            return (
+                f"set firewall family inet filter {name} term 10 from source-address {src}\n"
+                f"set firewall family inet filter {name} term 10 then {action}"
+            )
+        if is_huawei:
+            return f"acl name {name} advance\n rule {action} {proto} source {src} destination {dst}\n quit"
+        rule = f" {action} {proto} {src} {dst}"
+        if port and port != "any":
+            rule += f" eq {port}"
+        return f"ip access-list extended {name}\n{rule}\nexit"
+
+    if feature == "services":
+        ntp1 = (params.get("ntp_primary") or "").strip()
+        ntp2 = (params.get("ntp_secondary") or "").strip()
+        dns = (params.get("dns_primary") or "").strip()
+        syslog = (params.get("syslog_host") or "").strip()
+        lines = []
+        if is_juniper:
+            if ntp1:
+                lines.append(f"set system ntp server {ntp1}")
+            if dns:
+                lines.append(f"set system name-server {dns}")
+            if syslog:
+                lines.append(f"set system syslog host {syslog} any any")
+            return "\n".join(lines)
+        if is_huawei:
+            if ntp1:
+                lines.append(f"ntp-service unicast-server {ntp1}")
+            if ntp2:
+                lines.append(f"ntp-service unicast-server {ntp2}")
+            if dns:
+                lines.append(f"dns server {dns}")
+            if syslog:
+                lines.append(f"info-center loghost {syslog}")
+            return "\n".join(lines)
+        if ntp1:
+            lines.append(f"ntp server {ntp1}")
+        if ntp2:
+            lines.append(f"ntp server {ntp2}")
+        if dns:
+            lines.append(f"ip name-server {dns}")
+        if syslog:
+            lines.append(f"logging host {syslog}")
+        return "\n".join(lines)
+
+    if feature == "hostname":
+        host = (params.get("hostname") or "").strip()
+        banner = (params.get("banner_motd") or "").strip()
+        if is_juniper:
+            return f"set system host-name {host}"
+        if is_huawei:
+            return f'sysname {host}\nheader shell information "{banner}"'
+        return f"hostname {host}\nbanner motd #\n{banner}\n#"
+
+    return ""

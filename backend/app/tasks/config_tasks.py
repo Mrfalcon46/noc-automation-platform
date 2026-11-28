@@ -17,7 +17,7 @@ from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigT
 from app.models.device import Credential, Device
 from app.models.setting import AppSetting
 from app.services.netmiko_driver import NetmikoDriver
-from app.services.template_engine import TemplateEngine
+from app.services.template_engine import TemplateEngine, render_guided_commands
 
 logger = get_logger("tasks.config")
 
@@ -93,8 +93,10 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
 
                 credential = override_credential or device.credential or default_credential
 
-                # Render template or prepare raw commands
+                # Render template, per-vendor guided commands, or raw commands
                 rendered_config = ""
+                guided_feature = job.variables.get("_guided_feature") if job.variables else None
+                guided_params = job.variables.get("_guided_params") if job.variables else None
                 if template:
                     try:
                         rendered_config = template_engine.render(template.content, job.variables)
@@ -114,6 +116,8 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                         job.failed_count += 1
                         db.commit()
                         continue
+                elif guided_feature and guided_params is not None:
+                    rendered_config = render_guided_commands(device.vendor, guided_feature, guided_params)
                 else:
                     rendered_config = job.raw_commands or ""
 

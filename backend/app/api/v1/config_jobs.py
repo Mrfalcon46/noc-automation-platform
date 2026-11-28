@@ -27,7 +27,7 @@ from app.schemas.config_job import (
     ConfigJobResponse,
     ConfigRollbackResponse,
 )
-from app.services.template_engine import TemplateEngine
+from app.services.template_engine import TemplateEngine, render_guided_commands
 from app.tasks.config_tasks import execute_config_job_task
 
 router = APIRouter()
@@ -71,10 +71,10 @@ async def submit_config_job(
             detail="At least one target device ID must be specified",
         )
 
-    if not payload.template_id and not payload.raw_commands:
+    if not payload.template_id and not payload.raw_commands and not payload.guided_feature:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Either template_id or raw_commands must be provided",
+            detail="Either template_id, raw_commands, or guided_feature must be provided",
         )
 
     # Verify template exists if supplied
@@ -99,6 +99,9 @@ async def submit_config_job(
                 detail=f"Credential with ID {payload.credential_id} not found",
             )
         merged_vars["_credential_id"] = payload.credential_id
+    if payload.guided_feature:
+        merged_vars["_guided_feature"] = payload.guided_feature
+        merged_vars["_guided_params"] = payload.guided_params or {}
 
     job = ConfigJob(
         job_id=job_uuid,
@@ -244,7 +247,10 @@ async def preview_config_diff(
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Template render error: {exc}")
     else:
-        candidate_config = (payload.raw_commands or "").strip() + "\n"
+        if payload.guided_feature and payload.guided_params is not None:
+            candidate_config = render_guided_commands(device.vendor, payload.guided_feature, payload.guided_params).strip() + "\n"
+        else:
+            candidate_config = (payload.raw_commands or "").strip() + "\n"
 
     # Find latest backup baseline for comparison
     latest_backup = await db.scalar(

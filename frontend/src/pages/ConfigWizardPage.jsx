@@ -305,6 +305,18 @@ export const ConfigWizardPage = () => {
     }
   };
 
+  const getGuidedParams = () => {
+    switch (guidedFeature) {
+      case 'vlan': return vlanData;
+      case 'interface': return interfaceData;
+      case 'route': return routeData;
+      case 'acl': return aclData;
+      case 'services': return servicesData;
+      case 'hostname': return hostnameData;
+      default: return {};
+    }
+  };
+
   // Pre-Flight: Calculate Visual Diff vs Latest Baseline
   const handleFetchDiff = async () => {
     if (!selectedDeviceIds || selectedDeviceIds.length === 0) return;
@@ -316,6 +328,8 @@ export const ConfigWizardPage = () => {
         template_id: configMode === 'template' ? Number(selectedTemplateId) : null,
         raw_commands: configMode === 'guided' ? previewConfig : (configMode === 'raw' ? rawCommands : null),
         variables: configMode === 'template' ? templateVariables : {},
+        guided_feature: configMode === 'guided' ? guidedFeature : null,
+        guided_params: configMode === 'guided' ? getGuidedParams() : null,
       };
       const res = await configJobsApi.previewDiff(payload);
       setDiffText(res.data?.diff || '! No diff changes detected between baseline and candidate config.');
@@ -357,6 +371,8 @@ export const ConfigWizardPage = () => {
         variables: configMode === 'template' ? templateVariables : {},
         stop_on_failure: stopOnFailure,
         credential_id: overrideCredentialId ? Number(overrideCredentialId) : null,
+        guided_feature: configMode === 'guided' ? guidedFeature : null,
+        guided_params: configMode === 'guided' ? getGuidedParams() : null,
         dry_run: false,
       };
       const res = await configJobsApi.submit(payload);
@@ -1132,6 +1148,18 @@ export const ConfigWizardPage = () => {
               </ul>
             </div>
           )}
+
+          {(() => {
+            const selectedVendors = [...new Set(devices.filter((d) => selectedDeviceIds.includes(d.id)).map((d) => d.vendor))];
+            if (configMode === 'guided' && selectedVendors.length > 1) {
+              return (
+                <div style={{ background: 'var(--primary-light)', border: '1px solid var(--border-card)', padding: '0.85rem 1rem', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.85rem', color: 'var(--text-main)' }}>
+                  <strong>Multi-Vendor Batch Detected ({selectedVendors.join(', ')}):</strong> Each switch will automatically receive its own vendor-native CLI syntax at execution time.
+                </div>
+              );
+            }
+            return null;
+          })()}
 
           {/* Tab Selector between Rendered Commands and Unified Diff */}
           <div style={{ display: 'flex', gap: '8px', marginBottom: '1rem' }}>
