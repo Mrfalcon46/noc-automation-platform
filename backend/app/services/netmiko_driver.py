@@ -133,7 +133,7 @@ class NetmikoDriver:
             "port": ssh_port,
             "timeout": 20,
             "fast_cli": False,
-            "global_delay_factor": 1.5,
+            "global_delay_factor": 0.7,
         }
 
         if secret:
@@ -214,14 +214,7 @@ class NetmikoDriver:
         error_msg = None
 
         try:
-            # 1. Take Pre-Change Backup
-            try:
-                pre_change_backup = self.backup_running_config(device, credential)
-            except Exception as exc:
-                logger.warning(f"Could not take pre-change backup for {device.hostname}: {exc}")
-                pre_change_backup = f"[Backup failed: {exc}]"
-
-            # 2. Format commands list
+            # 1. Format commands list
             if isinstance(config_commands, str):
                 commands_list = [line.strip() for line in config_commands.splitlines() if line.strip()]
             else:
@@ -232,11 +225,16 @@ class NetmikoDriver:
                     "status": "success",
                     "output_log": "No commands to execute.",
                     "duration_ms": int((time.perf_counter() - start_time) * 1000),
-                    "pre_change_backup": pre_change_backup,
+                    "pre_change_backup": "",
                     "error": None,
                 }
 
             if dry_run:
+                try:
+                    pre_change_backup = self.backup_running_config(device, credential)
+                except Exception as exc:
+                    logger.warning(f"Could not take pre-change backup for {device.hostname}: {exc}")
+                    pre_change_backup = f"[Backup failed: {exc}]"
                 output_log = "[DRY-RUN PREVIEW]\nCommands that would be pushed:\n" + "\n".join(commands_list)
                 return {
                     "status": "success",
@@ -246,13 +244,20 @@ class NetmikoDriver:
                     "error": None,
                 }
 
-            # 3. Connect and send configuration
+            # 2. Single SSH session: pre-change backup -> push config -> save
             params = self.build_connection_params(device, credential)
-            logger.info(f"Connecting to {device.hostname} to push {len(commands_list)} commands...")
+            backup_cmd = RUNNING_CONFIG_COMMANDS.get(device.vendor, "show running-config")
+            logger.info(f"Connecting to {device.hostname} (single SSH session: backup + {len(commands_list)} commands)...")
 
             with ConnectHandler(**params) as net_connect:
                 if params.get("secret"):
                     net_connect.enable()
+
+                try:
+                    pre_change_backup = net_connect.send_command(backup_cmd).strip()
+                except Exception as exc:
+                    logger.warning(f"Could not take pre-change backup for {device.hostname}: {exc}")
+                    pre_change_backup = f"[Backup failed: {exc}]"
 
                 output_log = net_connect.send_config_set(commands_list)
 

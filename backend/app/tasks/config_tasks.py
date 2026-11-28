@@ -5,7 +5,9 @@ Executed by isolated Celery Config Workers.
 Uses synchronous SessionLocal for thread safety (Contract C2).
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from celery import shared_task
 from sqlalchemy import select
@@ -20,6 +22,49 @@ from app.services.netmiko_driver import NetmikoDriver
 from app.services.template_engine import TemplateEngine, render_guided_commands
 
 logger = get_logger("tasks.config")
+
+
+def _record_device_result(
+    db,
+    job: ConfigJob,
+    device_id: int,
+    rendered_config: str,
+    exec_result: dict,
+) -> bool:
+    """Persist pre-change backup and execution result on the main DB thread."""
+    backup_record = None
+    if exec_result.get("pre_change_backup") and not exec_result["pre_change_backup"].startswith("[Backup failed"):
+        backup_record = ConfigBackup(
+            device_id=device_id,
+            config_text=exec_result["pre_change_backup"],
+            backup_type="pre_change",
+            job_id=job.id,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(backup_record)
+        db.flush()
+
+    is_success = exec_result["status"] == "success"
+    result_record = ConfigResult(
+        job_id=job.id,
+        device_id=device_id,
+        status="success" if is_success else "failed",
+        rendered_config=rendered_config,
+        output_log=exec_result.get("output_log", ""),
+        error_message=exec_result.get("error"),
+        execution_duration_ms=exec_result.get("duration_ms", 0),
+        backup_id=backup_record.id if backup_record else None,
+        executed_at=datetime.now(timezone.utc),
+    )
+    db.add(result_record)
+
+    if is_success:
+        job.success_count += 1
+    else:
+        job.failed_count += 1
+
+    db.commit()
+    return is_success
 
 
 @shared_task(name="app.tasks.config_tasks.execute_config_job", queue="config")
@@ -83,7 +128,12 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     select(Credential).where(Credential.id == int(default_setting.value))
                 ).scalar_one_or_none()
 
-            for idx, dev_id in enumerate(device_ids):
+            guided_feature = job.variables.get("_guided_feature") if job.variables else None
+            guided_params = job.variables.get("_guided_params") if job.variables else None
+
+            # Prepare detached thread-safe snapshots (workers never touch SQLAlchemy ORM/db)
+            work_items = []
+            for dev_id in device_ids:
                 device = device_map.get(dev_id)
                 if not device:
                     logger.warning(f"Device ID {dev_id} not found, skipping")
@@ -92,17 +142,13 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     continue
 
                 credential = override_credential or device.credential or default_credential
-
-                # Render template, per-vendor guided commands, or raw commands
                 rendered_config = ""
-                guided_feature = job.variables.get("_guided_feature") if job.variables else None
-                guided_params = job.variables.get("_guided_params") if job.variables else None
                 if template:
                     try:
                         rendered_config = template_engine.render(template.content, job.variables)
                     except Exception as exc:
                         logger.error(f"Failed rendering template for device {device.hostname}: {exc}")
-                        result = ConfigResult(
+                        db.add(ConfigResult(
                             job_id=job.id,
                             device_id=device.id,
                             status="failed",
@@ -111,8 +157,7 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                             error_message=f"Template rendering failed: {exc}",
                             execution_duration_ms=0,
                             executed_at=datetime.now(timezone.utc),
-                        )
-                        db.add(result)
+                        ))
                         job.failed_count += 1
                         db.commit()
                         continue
@@ -121,71 +166,65 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                 else:
                     rendered_config = job.raw_commands or ""
 
-                # Push configuration via Netmiko
-                exec_result = driver.push_configuration(
-                    device=device,
-                    config_commands=rendered_config,
-                    credential=credential,
+                dev_snap = SimpleNamespace(
+                    id=device.id,
+                    hostname=device.hostname,
+                    ip_address=device.ip_address,
+                    vendor=device.vendor,
                 )
-
-                # Store pre-change backup if obtained (Contract C10)
-                backup_record = None
-                if exec_result.get("pre_change_backup") and not exec_result["pre_change_backup"].startswith("[Backup failed"):
-                    backup_record = ConfigBackup(
-                        device_id=device.id,
-                        config_text=exec_result["pre_change_backup"],
-                        backup_type="pre_change",
-                        job_id=job.id,
-                        created_at=datetime.now(timezone.utc),
+                cred_snap = (
+                    SimpleNamespace(
+                        name=credential.name,
+                        username=credential.username,
+                        encrypted_password=credential.encrypted_password,
+                        encrypted_enable_secret=getattr(credential, "encrypted_enable_secret", None),
                     )
-                    db.add(backup_record)
-                    db.flush()
-
-                # Create ConfigResult
-                is_success = exec_result["status"] == "success"
-                result_record = ConfigResult(
-                    job_id=job.id,
-                    device_id=device.id,
-                    status="success" if is_success else "failed",
-                    rendered_config=rendered_config,
-                    output_log=exec_result.get("output_log", ""),
-                    error_message=exec_result.get("error"),
-                    execution_duration_ms=exec_result.get("duration_ms", 0),
-                    backup_id=backup_record.id if backup_record else None,
-                    executed_at=datetime.now(timezone.utc),
+                    if credential
+                    else None
                 )
-                db.add(result_record)
+                work_items.append((dev_snap, cred_snap, rendered_config))
 
-                if is_success:
-                    job.success_count += 1
+            def _push_one(item):
+                dev_s, cred_s, cfg = item
+                res = NetmikoDriver().push_configuration(device=dev_s, config_commands=cfg, credential=cred_s)
+                return dev_s.id, cfg, res
+
+            # If stop_on_failure is enabled with >1 switch, run Switch #1 first as Canary
+            parallel_items = work_items
+            if stop_on_failure and len(work_items) > 1:
+                canary_dev_id, canary_cfg, canary_res = _push_one(work_items[0])
+                canary_ok = _record_device_result(db, job, canary_dev_id, canary_cfg, canary_res)
+                if not canary_ok:
+                    remaining_items = work_items[1:]
+                    logger.warning(
+                        f"Circuit breaker triggered: canary device {work_items[0][0].hostname} failed. "
+                        f"Aborting execution for {len(remaining_items)} remaining devices."
+                    )
+                    for rem_dev, _, _ in remaining_items:
+                        db.add(ConfigResult(
+                            job_id=job.id,
+                            device_id=rem_dev.id,
+                            status="skipped",
+                            rendered_config="",
+                            output_log="[SKIPPED] Batch aborted by stop-on-failure circuit breaker.",
+                            error_message="Aborted due to prior device failure in batch",
+                            execution_duration_ms=0,
+                            executed_at=datetime.now(timezone.utc),
+                        ))
+                        job.failed_count += 1
+                    db.commit()
+                    parallel_items = []
                 else:
-                    job.failed_count += 1
+                    parallel_items = work_items[1:]
 
-                db.commit()
-
-                # Circuit Breaker: Stop on First Failure
-                if not is_success and stop_on_failure:
-                    remaining_ids = device_ids[idx + 1 :]
-                    if remaining_ids:
-                        logger.warning(
-                            f"Circuit breaker triggered: device {device.hostname} failed. "
-                            f"Aborting execution for {len(remaining_ids)} remaining devices."
-                        )
-                        for rem_id in remaining_ids:
-                            rem_record = ConfigResult(
-                                job_id=job.id,
-                                device_id=rem_id,
-                                status="skipped",
-                                rendered_config="",
-                                output_log="[SKIPPED] Batch aborted by stop-on-failure circuit breaker.",
-                                error_message="Aborted due to prior device failure in batch",
-                                execution_duration_ms=0,
-                                executed_at=datetime.now(timezone.utc),
-                            )
-                            db.add(rem_record)
-                            job.failed_count += 1
-                        db.commit()
-                    break
+            # Run remaining (or all) switches concurrently across threads
+            if parallel_items:
+                max_workers = min(10, len(parallel_items))
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [pool.submit(_push_one, item) for item in parallel_items]
+                    for fut in as_completed(futures):
+                        dev_id, cfg, exec_res = fut.result()
+                        _record_device_result(db, job, dev_id, cfg, exec_res)
 
             # Finalize job status
             finish_time = datetime.now(timezone.utc)
