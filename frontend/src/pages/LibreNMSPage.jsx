@@ -140,7 +140,7 @@ export const LibreNMSPage = () => {
       if (config.token) {
         payload.token = config.token;
       }
-      const res = await librenmsApi.saveConfig(payload);
+      const res = await librenmsApi.updateConfig(payload);
       setConfig((prev) => ({
         ...prev,
         ...res.data,
