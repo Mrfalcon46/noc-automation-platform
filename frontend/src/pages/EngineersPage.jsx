@@ -142,12 +142,16 @@ export const EngineersPage = () => {
     }
     setSubmitting(true);
     try {
-      await authApi.setPassword({ email: targetAccount.email, new_password: newPassword });
+      await authApi.setPassword(targetAccount.email, newPassword, targetAccount.role || 'engineer');
       toast.success(`Password reset for ${targetAccount.email}`);
       setPasswordModal(false);
       setNewPassword('');
     } catch (err) {
-      toast.error('Password reset failed: ' + (err.response?.data?.detail || err.message));
+      const detail = err.response?.data?.detail;
+      const msg = Array.isArray(detail)
+        ? detail.map((d) => d.msg || JSON.stringify(d)).join(', ')
+        : detail || err.message;
+      toast.error('Password reset failed: ' + msg);
     } finally {
       setSubmitting(false);
     }
