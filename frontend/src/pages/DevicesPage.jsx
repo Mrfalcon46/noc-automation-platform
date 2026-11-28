@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { credentialsApi, devicesApi } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { AlertBadge } from '../components/AlertBadge';
 import { Modal } from '../components/Modal';
 import { useToast } from '../context/ToastContext';
@@ -20,6 +21,8 @@ import {
 } from 'lucide-react';
 
 export const DevicesPage = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [devices, setDevices] = useState([]);
   const [credentials, setCredentials] = useState([]);
   const [defaultCredId, setDefaultCredId] = useState('');
@@ -33,8 +36,13 @@ export const DevicesPage = () => {
     username: '',
     password: '',
     enable_secret: '',
-    set_as_default: true,
+    set_as_default: false,
   });
+  const [reviewFilter, setReviewFilter] = useState('');
+  const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [policyCidrs, setPolicyCidrs] = useState('');
+  const [policyOsTypes, setPolicyOsTypes] = useState('');
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [search, setSearch] = useState('');
@@ -93,10 +101,16 @@ export const DevicesPage = () => {
   };
 
   const handleBulkAssignCredential = async () => {
-    if (selectedIds.length === 0 || !bulkCredId) return;
+    if (!isAdmin || selectedIds.length === 0 || !bulkCredId) return;
     setAssigningCred(true);
     try {
-      const res = await devicesApi.bulkAssignCredential(selectedIds, Number(bulkCredId));
+      const dryRes = await devicesApi.bulkAssignCredential(selectedIds, Number(bulkCredId), { dry_run: true });
+      const warning = dryRes.data?.vendor_mismatch_warning;
+      if (warning && !window.confirm(`${warning}\n\nProceed with bulk assignment to ${dryRes.data.count} switch(es)?`)) {
+        setAssigningCred(false);
+        return;
+      }
+      const res = await devicesApi.bulkAssignCredential(selectedIds, Number(bulkCredId), { confirm: Boolean(warning) });
       toast.success(`Assigned SSH credential to ${res.data?.updated ?? selectedIds.length} switch(es)`);
       setSelectedIds([]);
       await fetchDevices(false);
@@ -108,12 +122,77 @@ export const DevicesPage = () => {
   };
 
   const handleDefaultCredChange = async (newId) => {
+    if (!isAdmin) return;
+    const label = newId
+      ? credentials.find((c) => String(c.id) === String(newId))?.name || `Credential #${newId}`
+      : 'None';
+    if (!window.confirm(`Change Global Default Fallback SSH Credential to "${label}"?`)) {
+      return;
+    }
     setDefaultCredId(newId);
     try {
       await credentialsApi.setDefault(newId ? Number(newId) : null);
       toast.success(newId ? 'Default fallback SSH credential updated' : 'Default fallback SSH credential cleared');
     } catch (err) {
       toast.error('Failed updating default credential: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleScanHostKey = async (device) => {
+    try {
+      await devicesApi.scanHostKey(device.id);
+      toast.success(`Scanned SSH host key for ${device.hostname} (pending approval)`);
+      await fetchDevices(false);
+    } catch (err) {
+      toast.error('Host key scan failed: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleApproveHostKey = async (device) => {
+    if (!window.confirm(`Approve SSH host key (${device.ssh_host_key_pending_fingerprint}) for ${device.hostname}?`)) return;
+    try {
+      await devicesApi.approveHostKey(device.id);
+      toast.success(`Approved SSH host key for ${device.hostname}`);
+      await fetchDevices(false);
+    } catch (err) {
+      toast.error('Host key approval failed: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleApproveReview = async (device) => {
+    try {
+      await devicesApi.approveReview(device.id);
+      toast.success(`Approved ${device.hostname}`);
+      await fetchDevices(false);
+    } catch (err) {
+      toast.error('Approve failed: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const openSyncPolicyModal = async () => {
+    try {
+      const res = await devicesApi.getSyncPolicy();
+      setPolicyCidrs((res.data?.default_cred_eligible_cidrs || []).join(', '));
+      setPolicyOsTypes((res.data?.sync_allowed_os_types || []).join(', '));
+      setPolicyModalOpen(true);
+    } catch (err) {
+      toast.error('Failed loading sync policy: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleSaveSyncPolicy = async (e) => {
+    e.preventDefault();
+    setSavingPolicy(true);
+    try {
+      const cidrs = policyCidrs.split(',').map((s) => s.trim()).filter(Boolean);
+      const osTypes = policyOsTypes.split(',').map((s) => s.trim()).filter(Boolean);
+      await devicesApi.updateSyncPolicy({ default_cred_eligible_cidrs: cidrs, sync_allowed_os_types: osTypes });
+      toast.success('Sync & eligibility policy saved');
+      setPolicyModalOpen(false);
+    } catch (err) {
+      toast.error('Policy save failed: ' + (err.response?.data?.detail || err.message));
+    } finally {
+      setSavingPolicy(false);
     }
   };
 
@@ -142,7 +221,7 @@ export const DevicesPage = () => {
       if (created?.id) setBulkCredId(String(created.id));
       toast.success(`SSH Credential '${created.name}' saved to Vault`);
       setCredModalOpen(false);
-      setNewCred({ name: '', username: '', password: '', enable_secret: '', set_as_default: true });
+      setNewCred({ name: '', username: '', password: '', enable_secret: '', set_as_default: false });
     } catch (err) {
       toast.error('Failed creating credential: ' + (err.response?.data?.detail || err.message));
     } finally {
@@ -191,6 +270,7 @@ export const DevicesPage = () => {
   };
 
   const filteredDevices = devices.filter((d) => {
+    if (reviewFilter && d.review_state !== reviewFilter) return false;
     if (vendorFilter && d.vendor !== vendorFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -313,6 +393,12 @@ export const DevicesPage = () => {
           >
             Arista ({aristaCount})
           </button>
+          <button
+            className={`btn btn-sm ${reviewFilter === 'needs_review' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setReviewFilter(reviewFilter === 'needs_review' ? '' : 'needs_review')}
+          >
+            Needs Review ({devices.filter((d) => d.review_state === 'needs_review').length})
+          </button>
         </div>
 
         <div className="search-bar-wrapper" style={{ width: '280px' }}>
@@ -327,7 +413,8 @@ export const DevicesPage = () => {
         </div>
       </div>
 
-      {/* ── Bulk SSH Credential Bar & Default Fallback ────────────── */}
+      {/* ── Bulk SSH Credential Bar & Default Fallback (Admin only) ── */}
+      {isAdmin && (
       <div
         className="card"
         style={{
@@ -365,6 +452,13 @@ export const DevicesPage = () => {
           >
             + Add SSH Credential
           </button>
+          <button
+            className="btn btn-secondary btn-sm"
+            onClick={openSyncPolicyModal}
+            title="Configure CIDR allowlist and allowed OS types for LibreNMS sync"
+          >
+            Sync Policy
+          </button>
         </div>
 
         {selectedIds.length > 0 && (
@@ -394,6 +488,7 @@ export const DevicesPage = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* ── Devices Table ──────────────────────────────────────────── */}
       <div className="table-container">
@@ -489,6 +584,14 @@ export const DevicesPage = () => {
                   </td>
                   <td>
                     <AlertBadge severity={d.status || 'active'} />
+                    {d.review_state === 'needs_review' && (
+                      <span className="badge badge-warn" style={{ marginLeft: '4px' }}>Needs Review</span>
+                    )}
+                    {d.ssh_host_key_status === 'approved' ? (
+                      <span className="badge badge-ok" style={{ marginLeft: '4px' }} title={d.ssh_host_key_fingerprint || ''}>Key Pinned</span>
+                    ) : d.ssh_host_key_status === 'pending' ? (
+                      <span className="badge badge-warn" style={{ marginLeft: '4px' }} title={d.ssh_host_key_pending_fingerprint || ''}>Key Pending</span>
+                    ) : null}
                   </td>
                   <td>
                     <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
@@ -496,7 +599,22 @@ export const DevicesPage = () => {
                     </span>
                   </td>
                   <td style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {isAdmin && d.review_state === 'needs_review' && (
+                        <button className="btn btn-secondary btn-sm" onClick={() => handleApproveReview(d)}>
+                          Approve Review
+                        </button>
+                      )}
+                      {isAdmin && d.ssh_host_key_status !== 'approved' && (
+                        <button className="btn btn-secondary btn-sm" onClick={() => handleScanHostKey(d)}>
+                          Scan Key
+                        </button>
+                      )}
+                      {isAdmin && d.ssh_host_key_pending_fingerprint && (
+                        <button className="btn btn-primary btn-sm" onClick={() => handleApproveHostKey(d)}>
+                          Approve Key
+                        </button>
+                      )}
                       <button
                         className="btn btn-secondary btn-sm"
                         onClick={() => openBackups(d)}
@@ -522,6 +640,45 @@ export const DevicesPage = () => {
           </tbody>
         </table>
       </div>
+
+      {/* ── Sync & Eligibility Policy Modal (Admin) ────────────────── */}
+      <Modal
+        isOpen={policyModalOpen}
+        onClose={() => setPolicyModalOpen(false)}
+        title="LibreNMS Sync & Default Credential Policy"
+        maxWidth="520px"
+      >
+        <form onSubmit={handleSaveSyncPolicy} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
+              Eligible Management CIDRs (comma-separated, /16 or narrower)
+            </label>
+            <input
+              className="input"
+              placeholder="e.g. 192.168.1.0/24, 10.10.0.0/16"
+              value={policyCidrs}
+              onChange={(e) => setPolicyCidrs(e.target.value)}
+            />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600, display: 'block', marginBottom: '4px' }}>
+              Explicitly Allowed Non-Switch OS Types (comma-separated)
+            </label>
+            <input
+              className="input"
+              placeholder="e.g. vyos, fortios"
+              value={policyOsTypes}
+              onChange={(e) => setPolicyOsTypes(e.target.value)}
+            />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={() => setPolicyModalOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={savingPolicy}>
+              {savingPolicy ? 'Saving...' : 'Save Policy'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* ── Add SSH Credential Modal ───────────────────────────────── */}
       <Modal

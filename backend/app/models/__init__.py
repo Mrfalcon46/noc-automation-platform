@@ -8,6 +8,7 @@ all tables, foreign keys, and indexes are registered with SQLAlchemy.
 
 from app.core.database import Base
 from app.models.alert import Alert, AlertHistory
+from app.models.audit import AuditLog
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
 from app.models.device import Credential, Device, DeviceGroup, device_group_members
 from app.models.engineer import AssignmentRule, Engineer, Site
@@ -20,6 +21,7 @@ __all__ = [
     "AlertHistory",
     "AppSetting",
     "AssignmentRule",
+    "AuditLog",
     "Base",
     "ConfigBackup",
     "ConfigJob",

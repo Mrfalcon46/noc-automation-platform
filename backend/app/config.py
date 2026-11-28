@@ -119,6 +119,11 @@ class Settings(BaseSettings):
     CELERY_VISIBILITY_TIMEOUT: int = 21600  # 6 hours
     DEVICE_LOCK_TTL_SECONDS: int = 3600     # 1 hour per-device lock
 
+    # ── Phase 1 SSH & Credential Security ────────────────────────
+    BULK_ASSIGN_MAX_DEVICES: int = 200
+    SSH_VERIFY_HOST_KEYS: bool = True
+    SSH_HOST_KEY_MODE: str = "enforce"  # "enforce" | "report_only"
+
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
         """Fail fast when insecure/placeholder secrets are used (C-2)."""

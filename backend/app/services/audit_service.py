@@ -1,0 +1,90 @@
+"""
+Append-only Security Audit Service.
+
+Sanitizes details dictionaries so no secret/password keys can ever be persisted.
+"""
+
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from app.models.audit import AuditLog
+from app.models.user import User
+
+_FORBIDDEN_DETAIL_KEYS = {
+    "password",
+    "encrypted_password",
+    "enable_secret",
+    "encrypted_enable_secret",
+    "secret",
+    "token",
+    "api_token",
+    "hashed_password",
+    "private_key",
+}
+
+
+def sanitize_audit_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Strip any secret-bearing keys recursively before writing to audit_logs."""
+    if details is None:
+        return None
+    cleaned: dict[str, Any] = {}
+    for k, v in details.items():
+        if str(k).lower() in _FORBIDDEN_DETAIL_KEYS or "password" in str(k).lower() or "secret" in str(k).lower():
+            continue
+        if isinstance(v, dict):
+            cleaned[k] = sanitize_audit_details(v)
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
+async def record_audit_log(
+    db: AsyncSession,
+    actor: User | None,
+    action: str,
+    target_type: str,
+    target_id: str | int | None = None,
+    outcome: str = "success",
+    details: dict[str, Any] | None = None,
+    actor_email_override: str | None = None,
+) -> AuditLog:
+    """Append an immutable audit log entry (async)."""
+    entry = AuditLog(
+        actor_id=actor.id if actor else None,
+        actor_email=actor_email_override or (actor.email if actor else "system"),
+        action=action,
+        target_type=target_type,
+        target_id=str(target_id) if target_id is not None else None,
+        outcome=outcome,
+        details=sanitize_audit_details(details),
+    )
+    db.add(entry)
+    await db.flush()
+    return entry
+
+
+def record_audit_log_sync(
+    db: Session,
+    actor_id: int | None,
+    actor_email: str,
+    action: str,
+    target_type: str,
+    target_id: str | int | None = None,
+    outcome: str = "success",
+    details: dict[str, Any] | None = None,
+) -> AuditLog:
+    """Append an immutable audit log entry (sync)."""
+    entry = AuditLog(
+        actor_id=actor_id,
+        actor_email=actor_email,
+        action=action,
+        target_type=target_type,
+        target_id=str(target_id) if target_id is not None else None,
+        outcome=outcome,
+        details=sanitize_audit_details(details),
+    )
+    db.add(entry)
+    db.flush()
+    return entry

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { credentialsApi, devicesApi, templatesApi, configJobsApi } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { LiveTerminal } from '../components/LiveTerminal';
 import { CustomSelect } from '../components/CustomSelect';
 import {
@@ -22,6 +23,8 @@ import {
 } from 'lucide-react';
 
 export const ConfigWizardPage = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [searchParams] = useSearchParams();
   const targetIdParam = searchParams.get('target') || searchParams.get('device_id') || searchParams.get('id');
   const singleTargetId = targetIdParam ? Number(targetIdParam) : null;
@@ -1416,19 +1419,21 @@ export const ConfigWizardPage = () => {
                           : 'Select an override below or assign credentials in Device Inventory.'}
                     </div>
                   </div>
-                  <select
-                    className="input"
-                    style={{ width: '260px', padding: '0.4rem 0.65rem', fontSize: '0.84rem' }}
-                    value={overrideCredentialId}
-                    onChange={(e) => setOverrideCredentialId(e.target.value)}
-                  >
-                    <option value="">Use Assigned / Default Credential</option>
-                    {credentials.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        Override: {c.name} ({c.username})
-                      </option>
-                    ))}
-                  </select>
+                  {isAdmin && (
+                    <select
+                      className="input"
+                      style={{ width: '260px', padding: '0.4rem 0.65rem', fontSize: '0.84rem' }}
+                      value={overrideCredentialId}
+                      onChange={(e) => setOverrideCredentialId(e.target.value)}
+                    >
+                      <option value="">Use Assigned / Default Credential</option>
+                      {credentials.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Override: {c.name} ({c.username})
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
             );

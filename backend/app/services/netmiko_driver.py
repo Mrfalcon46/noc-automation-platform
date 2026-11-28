@@ -9,16 +9,20 @@ Implements:
   - Execution duration timing and error classification
 """
 
+import base64
+import hashlib
 import re
 import time
 from typing import Any
 
+import paramiko
 from netmiko import ConnectHandler
 from netmiko.exceptions import (
     NetmikoAuthenticationException,
     NetmikoTimeoutException,
 )
 
+from app.config import get_settings
 from app.core.cache import sync_acquire_device_lock, sync_release_device_lock
 from app.core.encryption import decrypt_value
 from app.core.logging import get_logger
@@ -93,6 +97,31 @@ CLI_ERROR_PATTERNS = [
 ]
 
 
+def compute_ssh_fingerprint(key: paramiko.PKey) -> str:
+    """Compute standard OpenSSH SHA-256 fingerprint from a Paramiko PKey."""
+    digest = hashlib.sha256(key.asbytes()).digest()
+    b64 = base64.b64encode(digest).decode("ascii").rstrip("=")
+    return f"SHA256:{b64}"
+
+
+def scan_ssh_host_key(host: str, port: int = 22, vendor: str = "", timeout: int = 10) -> tuple[str, str]:
+    """
+    Connect to SSH server with NO credentials solely to retrieve its host key
+    and return (key_type, 'SHA256:...').
+    """
+    transport = paramiko.Transport((host, port))
+    try:
+        transport.banner_timeout = timeout
+        transport.connect_timeout = timeout
+        transport.start_client(timeout=timeout)
+        key = transport.get_remote_server_key()
+        if not key:
+            raise RuntimeError("Remote SSH server did not present a host key")
+        return key.get_name(), compute_ssh_fingerprint(key)
+    finally:
+        transport.close()
+
+
 class NetmikoDriver:
     """SSH Automation driver for network switches and routers."""
 
@@ -102,28 +131,29 @@ class NetmikoDriver:
         credential: Credential | None = None,
         ssh_port: int = 22,
     ) -> dict[str, Any]:
-        """Build and decrypt Netmiko connection parameters."""
+        """Build and decrypt Netmiko connection parameters. Never sends empty credentials."""
+        if not credential or not credential.username or not credential.encrypted_password:
+            raise PermissionError("No SSH credential assigned")
+
         device_type = NETMIKO_DEVICE_TYPE_MAP.get(device.vendor, "cisco_ios")
+        username = credential.username
+        try:
+            password = decrypt_value(credential.encrypted_password)
+        except Exception as exc:
+            logger.error(f"Failed to decrypt password for credential {credential.name}: {exc}")
+            raise PermissionError("No SSH credential assigned") from exc
 
-        username = ""
-        password = ""
+        if not password:
+            raise PermissionError("No SSH credential assigned")
+
         secret = ""
-
-        # Decrypt credential if provided
-        if credential:
-            username = credential.username
-            if credential.encrypted_password:
-                try:
-                    password = decrypt_value(credential.encrypted_password)
-                except Exception as exc:
-                    logger.error(f"Failed to decrypt password for credential {credential.name}: {exc}")
-            # Model column is `encrypted_enable_secret` (F-2)
-            enable_secret = getattr(credential, "encrypted_enable_secret", None)
-            if enable_secret:
-                try:
-                    secret = decrypt_value(enable_secret)
-                except Exception as exc:
-                    logger.error(f"Failed to decrypt enable secret for credential {credential.name}: {exc}")
+        enable_secret = getattr(credential, "encrypted_enable_secret", None)
+        if enable_secret:
+            try:
+                secret = decrypt_value(enable_secret)
+            except Exception as exc:
+                logger.error(f"Failed to decrypt enable secret for credential {credential.name}: {exc}")
+                raise PermissionError("No SSH credential assigned") from exc
 
         params: dict[str, Any] = {
             "device_type": device_type,
@@ -150,6 +180,50 @@ class NetmikoDriver:
 
         return params
 
+    def verify_host_key(self, device: Device, ssh_port: int = 22) -> tuple[bool, str | None, tuple[str, str] | None]:
+        """
+        Strict SSH host-key verification before sending credentials (H2 / N1d, no TOFU).
+        Returns: (allowed, error_message, pending_key_tuple_or_None)
+        """
+        settings = get_settings()
+        if not settings.SSH_VERIFY_HOST_KEYS:
+            logger.warning(f"SSH_VERIFY_HOST_KEYS is disabled! Skipping host key check for {device.hostname} ({device.ip_address}).")
+            return True, None, None
+
+        report_only = (settings.SSH_HOST_KEY_MODE or "enforce").lower() == "report_only"
+        try:
+            key_type, fingerprint = scan_ssh_host_key(device.ip_address, port=ssh_port, vendor=device.vendor)
+        except Exception as exc:
+            msg = f"SSH host key scan failed for {device.hostname} ({device.ip_address}): {exc}"
+            if report_only:
+                logger.warning(f"[REPORT-ONLY] {msg}")
+                return True, None, None
+            return False, msg, None
+
+        approved_fp = getattr(device, "ssh_host_key_fingerprint", None)
+        status = getattr(device, "ssh_host_key_status", "unverified")
+        if status != "approved" or not approved_fp:
+            msg = (
+                f"SSH host key for {device.hostname} ({device.ip_address}) is not approved "
+                f"(presented {key_type} {fingerprint}). Admin approval required."
+            )
+            if report_only:
+                logger.warning(f"[REPORT-ONLY] {msg}")
+                return True, None, (key_type, fingerprint)
+            return False, msg, (key_type, fingerprint)
+
+        if fingerprint != approved_fp:
+            msg = (
+                f"SSH host key mismatch for {device.hostname} ({device.ip_address})! "
+                f"Expected {approved_fp}, got {fingerprint}. Connection refused."
+            )
+            if report_only:
+                logger.warning(f"[REPORT-ONLY] {msg}")
+                return True, None, None
+            return False, msg, None
+
+        return True, None, None
+
     def backup_running_config(
         self,
         device: Device,
@@ -160,6 +234,9 @@ class NetmikoDriver:
         Contract C10: Snapshot is returned to be saved directly in PostgreSQL `config_text`.
         """
         params = self.build_connection_params(device, credential)
+        allowed, hk_err, _ = self.verify_host_key(device, ssh_port=params.get("port", 22))
+        if not allowed:
+            raise PermissionError(hk_err or "SSH host key verification failed")
         cmd = RUNNING_CONFIG_COMMANDS.get(device.vendor, "show running-config")
 
         logger.info(f"Retrieving running-config from {device.hostname} ({device.ip_address}) using '{cmd}'")
@@ -244,8 +321,19 @@ class NetmikoDriver:
                     "error": None,
                 }
 
-            # 2. Single SSH session: pre-change backup -> push config -> save
+            # 2. Validate credentials & host key BEFORE opening an authenticated SSH session
             params = self.build_connection_params(device, credential)
+            allowed, hk_err, pending_hk = self.verify_host_key(device, ssh_port=params.get("port", 22))
+            if not allowed:
+                return {
+                    "status": "failed",
+                    "output_log": "",
+                    "duration_ms": int((time.perf_counter() - start_time) * 1000),
+                    "pre_change_backup": "",
+                    "error": hk_err or "SSH host key verification failed",
+                    "pending_host_key": pending_hk,
+                }
+
             backup_cmd = RUNNING_CONFIG_COMMANDS.get(device.vendor, "show running-config")
             logger.info(f"Connecting to {device.hostname} (single SSH session: backup + {len(commands_list)} commands)...")
 

@@ -66,8 +66,18 @@ export const devicesApi = {
   update: (id, data) => api.put(`/devices/${id}`, data),
   sync: () => api.post('/devices/sync'),
   getBackups: (id) => api.get(`/config-jobs/devices/${id}/backups`),
-  bulkAssignCredential: (deviceIds, credentialId) =>
-    api.post('/devices/bulk-assign-credential', { device_ids: deviceIds, credential_id: credentialId }),
+  bulkAssignCredential: (deviceIds, credentialId, options = {}) =>
+    api.post('/devices/bulk-assign-credential', {
+      device_ids: deviceIds,
+      credential_id: credentialId,
+      dry_run: Boolean(options.dry_run),
+      confirm: Boolean(options.confirm),
+    }),
+  scanHostKey: (id) => api.post(`/devices/${id}/scan-host-key`),
+  approveHostKey: (id, data) => api.post(`/devices/${id}/approve-host-key`, data || {}),
+  approveReview: (id) => api.post(`/devices/${id}/approve-review`),
+  getSyncPolicy: () => api.get('/devices/sync-policy'),
+  updateSyncPolicy: (data) => api.put('/devices/sync-policy', data),
 };
 
 export const credentialsApi = {

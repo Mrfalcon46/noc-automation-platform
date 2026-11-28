@@ -5,6 +5,8 @@ Synchronizes network devices from LibreNMS into the local PostgreSQL database,
 mapping vendor OS strings to Netmiko device drivers (cisco_ios, arista_eos, etc.).
 """
 
+import ipaddress
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -18,6 +20,39 @@ from app.models.setting import AppSetting
 from app.services.librenms import LibreNMSClient
 
 logger = get_logger("device_sync")
+
+NON_NETWORK_OS_TYPES = {
+    "linux", "windows", "freebsd", "openbsd", "netbsd", "esxi", "vmware",
+    "pfsense", "opnsense", "fortios", "fortigate", "panos", "paloalto",
+    "asa", "cisco_asa", "checkpoint", "sophos", "vyos", "cumulus",
+}
+
+
+def is_ip_in_cidrs(ip_str: str | None, cidrs: list[str]) -> bool:
+    """Return True if ip_str falls inside any CIDR in cidrs."""
+    if not ip_str or not cidrs:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+    for raw in cidrs:
+        try:
+            if addr in ipaddress.ip_network(raw.strip(), strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _should_skip_os(os_name: str | None, allowed_os_types: list[str]) -> bool:
+    """Skip non-network OS types (servers/firewalls) unless explicitly allowlisted by admin."""
+    if not os_name:
+        return False
+    raw = str(os_name).lower().strip()
+    if raw in {o.lower().strip() for o in allowed_os_types}:
+        return False
+    return raw in NON_NETWORK_OS_TYPES
 
 # Map LibreNMS OS strings to Netmiko device_type drivers
 OS_VENDOR_MAP = {
@@ -205,7 +240,7 @@ class DeviceSyncService:
         updated = 0
         now = datetime.now(timezone.utc)
 
-        # Look up default fallback SSH credential (if configured)
+        # Look up default fallback SSH credential, CIDR allowlist, and allowed OS types
         default_cred_id: int | None = None
         default_setting = db.execute(
             select(AppSetting).where(AppSetting.key == "default_ssh_credential_id")
@@ -217,8 +252,23 @@ class DeviceSyncService:
             if cred_exists:
                 default_cred_id = cred_exists
 
+        cidr_setting = db.execute(
+            select(AppSetting).where(AppSetting.key == "default_cred_eligible_cidrs")
+        ).scalar_one_or_none()
+        eligible_cidrs: list[str] = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
+
+        os_setting = db.execute(
+            select(AppSetting).where(AppSetting.key == "sync_allowed_os_types")
+        ).scalar_one_or_none()
+        allowed_os_types: list[str] = json.loads(os_setting.value) if os_setting and os_setting.value else []
+
         for item in raw_devices:
             if not isinstance(item, dict):
+                continue
+
+            raw_os = item.get("os") or item.get("os_name") or item.get("type")
+            if _should_skip_os(raw_os, allowed_os_types):
+                logger.info(f"Skipping non-network OS '{raw_os}' for {item.get('hostname', 'unknown')} during sync")
                 continue
 
             parsed = _extract_device_fields(item)
@@ -233,6 +283,7 @@ class DeviceSyncService:
 
             # Match by librenms_id or hostname or ip
             device = None
+            matched_by_hostname = False
             if librenms_id:
                 device = db.execute(
                     select(Device).where(Device.librenms_id == librenms_id)
@@ -241,12 +292,32 @@ class DeviceSyncService:
                 device = db.execute(
                     select(Device).where(Device.hostname == hostname)
                 ).scalar_one_or_none()
+                if device:
+                    matched_by_hostname = True
             if not device and ip and ip != "0.0.0.0":
                 device = db.execute(
                     select(Device).where(Device.ip_address == ip)
                 ).scalar_one_or_none()
 
             if device:
+                ip_would_change = ip != "0.0.0.0" and device.ip_address != ip
+                has_sensitive_trust = device.credential_id is not None or device.ssh_host_key_status == "approved"
+                if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
+                    # #5: Do not apply IP change when device has credential or approved host key
+                    logger.warning(
+                        f"Sync detected IP change ({device.ip_address} -> {ip}) for trusted device "
+                        f"{device.hostname} (ID {device.id}); flagging needs_review and clearing host key approval."
+                    )
+                    device.review_state = "needs_review"
+                    device.ssh_host_key_status = "unverified"
+                    device.ssh_host_key_fingerprint = None
+                    device.ssh_host_key_type = None
+                    device.ssh_host_key_pending_fingerprint = None
+                    device.ssh_host_key_pending_type = None
+                    device.last_seen_at = now
+                    updated += 1
+                    continue
+
                 if librenms_id is not None:
                     device.librenms_id = librenms_id
                 device.hostname = hostname
@@ -259,6 +330,7 @@ class DeviceSyncService:
                 device.last_seen_at = now
                 updated += 1
             else:
+                eligible = is_ip_in_cidrs(ip, eligible_cidrs)
                 new_device = Device(
                     librenms_id=librenms_id,
                     hostname=hostname,
@@ -268,7 +340,8 @@ class DeviceSyncService:
                     os_version=os_version,
                     location=location,
                     status=device_status,
-                    credential_id=default_cred_id,
+                    review_state="approved" if eligible else "needs_review",
+                    credential_id=default_cred_id if eligible else None,
                     last_seen_at=now,
                     created_at=now,
                 )
@@ -292,7 +365,7 @@ class DeviceSyncService:
         updated = 0
         now = datetime.now(timezone.utc)
 
-        # Look up default fallback SSH credential (if configured)
+        # Look up default fallback SSH credential, CIDR allowlist, and allowed OS types
         default_cred_id: int | None = None
         default_setting = await db.scalar(
             select(AppSetting).where(AppSetting.key == "default_ssh_credential_id")
@@ -304,8 +377,23 @@ class DeviceSyncService:
             if cred_exists:
                 default_cred_id = cred_exists
 
+        cidr_setting = await db.scalar(
+            select(AppSetting).where(AppSetting.key == "default_cred_eligible_cidrs")
+        )
+        eligible_cidrs: list[str] = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
+
+        os_setting = await db.scalar(
+            select(AppSetting).where(AppSetting.key == "sync_allowed_os_types")
+        )
+        allowed_os_types: list[str] = json.loads(os_setting.value) if os_setting and os_setting.value else []
+
         for item in raw_devices:
             if not isinstance(item, dict):
+                continue
+
+            raw_os = item.get("os") or item.get("os_name") or item.get("type")
+            if _should_skip_os(raw_os, allowed_os_types):
+                logger.info(f"Skipping non-network OS '{raw_os}' for {item.get('hostname', 'unknown')} during async sync")
                 continue
 
             parsed = _extract_device_fields(item)
@@ -319,17 +407,37 @@ class DeviceSyncService:
             device_status = parsed["status"]
 
             device = None
+            matched_by_hostname = False
             if librenms_id:
                 res = await db.execute(select(Device).where(Device.librenms_id == librenms_id))
                 device = res.scalar_one_or_none()
             if not device and hostname:
                 res = await db.execute(select(Device).where(Device.hostname == hostname))
                 device = res.scalar_one_or_none()
+                if device:
+                    matched_by_hostname = True
             if not device and ip and ip != "0.0.0.0":
                 res = await db.execute(select(Device).where(Device.ip_address == ip))
                 device = res.scalar_one_or_none()
 
             if device:
+                ip_would_change = ip != "0.0.0.0" and device.ip_address != ip
+                has_sensitive_trust = device.credential_id is not None or device.ssh_host_key_status == "approved"
+                if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
+                    logger.warning(
+                        f"Async sync detected IP change ({device.ip_address} -> {ip}) for trusted device "
+                        f"{device.hostname} (ID {device.id}); flagging needs_review and clearing host key approval."
+                    )
+                    device.review_state = "needs_review"
+                    device.ssh_host_key_status = "unverified"
+                    device.ssh_host_key_fingerprint = None
+                    device.ssh_host_key_type = None
+                    device.ssh_host_key_pending_fingerprint = None
+                    device.ssh_host_key_pending_type = None
+                    device.last_seen_at = now
+                    updated += 1
+                    continue
+
                 if librenms_id is not None:
                     device.librenms_id = librenms_id
                 device.hostname = hostname
@@ -342,6 +450,7 @@ class DeviceSyncService:
                 device.last_seen_at = now
                 updated += 1
             else:
+                eligible = is_ip_in_cidrs(ip, eligible_cidrs)
                 new_device = Device(
                     librenms_id=librenms_id,
                     hostname=hostname,
@@ -351,7 +460,8 @@ class DeviceSyncService:
                     os_version=os_version,
                     location=location,
                     status=device_status,
-                    credential_id=default_cred_id,
+                    review_state="approved" if eligible else "needs_review",
+                    credential_id=default_cred_id if eligible else None,
                     last_seen_at=now,
                     created_at=now,
                 )

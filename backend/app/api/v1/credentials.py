@@ -17,39 +17,44 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, require_role
+from app.api.deps import get_db, require_role
 from app.core.encryption import encrypt_value
 from app.models.device import Credential
 from app.models.setting import AppSetting
 from app.models.user import User, UserRole
 from app.schemas.device import (
     CredentialCreate,
+    CredentialEngineerResponse,
     CredentialResponse,
     CredentialUpdate,
     DefaultCredentialRequest,
 )
+from app.services.audit_service import record_audit_log
 
 router = APIRouter()
 
 DEFAULT_SSH_CREDENTIAL_KEY = "default_ssh_credential_id"
 
 
-@router.get("", response_model=list[CredentialResponse])
+@router.get("", response_model=list[CredentialResponse] | list[CredentialEngineerResponse])
 async def list_credentials(
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
 ):
-    """List credential vault entries (metadata only — never the secrets)."""
+    """List credential vault entries. Engineers see id, name, and allowed_vendors only (no username)."""
     result = await db.execute(select(Credential).order_by(Credential.name.asc()))
-    return result.scalars().all()
+    creds = result.scalars().all()
+    if current_user.role != UserRole.ADMIN:
+        return [CredentialEngineerResponse.model_validate(c) for c in creds]
+    return creds
 
 
 @router.get("/default")
 async def get_default_credential(
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
 ):
-    """Get the global default fallback SSH credential ID."""
+    """Get the global default fallback SSH credential ID (Admin and Engineer only)."""
     setting = await db.scalar(select(AppSetting).where(AppSetting.key == DEFAULT_SSH_CREDENTIAL_KEY))
     cred_id = int(setting.value) if setting and setting.value and setting.value.isdigit() else None
     return {"credential_id": cred_id}
@@ -61,13 +66,14 @@ async def set_default_credential(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
 ):
-    """Set or clear the global default fallback SSH credential ID (Admin only)."""
+    """Set or clear the global default fallback SSH credential ID (Admin only, audited)."""
     if payload.credential_id is not None:
         cred = await db.scalar(select(Credential).where(Credential.id == payload.credential_id))
         if not cred:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
 
     setting = await db.scalar(select(AppSetting).where(AppSetting.key == DEFAULT_SSH_CREDENTIAL_KEY))
+    old_cred_id = int(setting.value) if setting and setting.value and setting.value.isdigit() else None
     val_str = str(payload.credential_id) if payload.credential_id is not None else ""
     if setting:
         setting.value = val_str
@@ -76,11 +82,20 @@ async def set_default_credential(
         setting = AppSetting(
             key=DEFAULT_SSH_CREDENTIAL_KEY,
             value=val_str,
-            description="Default fallback SSH credential for newly synced or unassigned devices",
+            description="Default fallback SSH credential for eligible unassigned devices",
             is_secret=False,
             updated_by_id=current_user.id,
         )
         db.add(setting)
+
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="credential.set_default",
+        target_type="app_setting",
+        target_id=DEFAULT_SSH_CREDENTIAL_KEY,
+        details={"old_credential_id": old_cred_id, "new_credential_id": payload.credential_id},
+    )
     await db.flush()
     await db.commit()
     return {"credential_id": payload.credential_id}
@@ -105,9 +120,18 @@ async def create_credential(
         username=payload.username,
         encrypted_password=encrypt_value(payload.password),
         encrypted_enable_secret=encrypt_value(payload.enable_secret) if payload.enable_secret else None,
+        allowed_vendors=payload.allowed_vendors,
     )
     db.add(credential)
     await db.flush()
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="credential.create",
+        target_type="credential",
+        target_id=credential.id,
+        details={"name": credential.name, "username": credential.username, "allowed_vendors": credential.allowed_vendors},
+    )
     await db.commit()
     await db.refresh(credential)
     return credential
@@ -147,8 +171,18 @@ async def update_credential(
         credential.encrypted_password = encrypt_value(updates["password"])
     if "enable_secret" in updates:
         credential.encrypted_enable_secret = encrypt_value(updates["enable_secret"]) if updates["enable_secret"] else None
+    if "allowed_vendors" in updates:
+        credential.allowed_vendors = updates["allowed_vendors"]
 
     await db.flush()
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="credential.update",
+        target_type="credential",
+        target_id=credential.id,
+        details={"name": credential.name, "updated_fields": [k for k in updates if "password" not in k and "secret" not in k]},
+    )
     await db.commit()
     await db.refresh(credential)
     return credential

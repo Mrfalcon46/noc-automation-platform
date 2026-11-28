@@ -5,6 +5,7 @@ Executed by isolated Celery Config Workers.
 Uses synchronous SessionLocal for thread safety (Contract C2).
 """
 
+import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from app.core.logging import get_logger
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
 from app.models.device import Credential, Device
 from app.models.setting import AppSetting
+from app.services.device_sync import is_ip_in_cidrs
 from app.services.netmiko_driver import NetmikoDriver
 from app.services.template_engine import TemplateEngine, render_guided_commands
 
@@ -58,6 +60,14 @@ def _record_device_result(
     )
     db.add(result_record)
 
+    pending_hk = exec_result.get("pending_host_key")
+    if pending_hk and isinstance(pending_hk, tuple) and len(pending_hk) == 2:
+        dev_row = db.execute(select(Device).where(Device.id == device_id)).scalar_one_or_none()
+        if dev_row:
+            dev_row.ssh_host_key_pending_type, dev_row.ssh_host_key_pending_fingerprint = pending_hk
+            if dev_row.ssh_host_key_status != "approved":
+                dev_row.ssh_host_key_status = "pending"
+
     if is_success:
         job.success_count += 1
     else:
@@ -74,7 +84,6 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
     Runs on the isolated `config` queue.
     """
     logger.info(f"Starting execution of config job {job_id_str} across {len(device_ids)} devices...")
-    driver = NetmikoDriver()
     template_engine = TemplateEngine()
 
     with SessionLocal() as db:
@@ -101,19 +110,19 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     select(ConfigTemplate).where(ConfigTemplate.id == job.template_id)
                 ).scalar_one_or_none()
 
-            # Batch fetch all devices and credentials in a single query (H1: Eliminate N+1)
+            # Batch fetch all devices, credentials, and groups in a single query (H1: Eliminate N+1)
             devices_query = (
                 select(Device)
                 .where(Device.id.in_(device_ids))
-                .options(joinedload(Device.credential))
+                .options(joinedload(Device.credential), joinedload(Device.groups))
             )
             device_map = {d.id: d for d in db.execute(devices_query).scalars().unique().all()}
 
             stop_on_failure = bool(job.variables.get("_stop_on_failure", False)) if job.variables else False
 
-            # Resolve job-level override credential or global default fallback credential
+            # Resolve job-level override credential (dedicated column) or global default fallback credential
             override_credential: Credential | None = None
-            override_cred_id = job.variables.get("_credential_id") if job.variables else None
+            override_cred_id = getattr(job, "credential_id", None)
             if override_cred_id:
                 override_credential = db.execute(
                     select(Credential).where(Credential.id == int(override_cred_id))
@@ -128,6 +137,11 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     select(Credential).where(Credential.id == int(default_setting.value))
                 ).scalar_one_or_none()
 
+            cidr_setting = db.execute(
+                select(AppSetting).where(AppSetting.key == "default_cred_eligible_cidrs")
+            ).scalar_one_or_none()
+            eligible_cidrs: list[str] = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
+
             guided_feature = job.variables.get("_guided_feature") if job.variables else None
             guided_params = job.variables.get("_guided_params") if job.variables else None
 
@@ -141,7 +155,27 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     db.commit()
                     continue
 
-                credential = override_credential or device.credential or default_credential
+                is_eligible = (
+                    any(getattr(g, "is_default_cred_eligible", False) for g in (device.groups or []))
+                    or is_ip_in_cidrs(device.ip_address, eligible_cidrs)
+                )
+                credential = override_credential or device.credential or (default_credential if is_eligible else None)
+                if credential is None:
+                    logger.warning(f"Device {device.hostname} has no credential and is not eligible for default fallback")
+                    db.add(ConfigResult(
+                        job_id=job.id,
+                        device_id=device.id,
+                        status="failed",
+                        rendered_config="",
+                        output_log="",
+                        error_message="No SSH credential assigned and device is not eligible for default fallback",
+                        execution_duration_ms=0,
+                        executed_at=datetime.now(timezone.utc),
+                    ))
+                    job.failed_count += 1
+                    db.commit()
+                    continue
+
                 rendered_config = ""
                 if template:
                     try:
@@ -171,6 +205,9 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                     hostname=device.hostname,
                     ip_address=device.ip_address,
                     vendor=device.vendor,
+                    ssh_host_key_fingerprint=device.ssh_host_key_fingerprint,
+                    ssh_host_key_type=device.ssh_host_key_type,
+                    ssh_host_key_status=device.ssh_host_key_status,
                 )
                 cred_snap = (
                     SimpleNamespace(

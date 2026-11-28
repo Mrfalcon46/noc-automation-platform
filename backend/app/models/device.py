@@ -7,6 +7,7 @@ Stores network inventory, SSH/SNMP credentials (encrypted at rest), and device g
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
@@ -17,7 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.database import Base
+from app.core.database import JSON_TYPE, Base
 
 # Many-to-Many association table between devices and device_groups
 device_group_members = Table(
@@ -39,6 +40,7 @@ class Credential(Base):
     # Stored as ciphertext encrypted via core/encryption.py
     encrypted_password: Mapped[str] = mapped_column(Text, nullable=False)
     encrypted_enable_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allowed_vendors: Mapped[list[str] | None] = mapped_column(JSON_TYPE, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -66,6 +68,7 @@ class DeviceGroup(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_default_cred_eligible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -97,6 +100,14 @@ class Device(Base):
     os_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="active", nullable=False)  # active, down, maintenance
+    review_state: Mapped[str] = mapped_column(String(30), default="approved", nullable=False, index=True)  # approved, needs_review
+
+    # SSH Host Key Pinning (H2 / N1d) — SHA-256 fingerprint + key type, no TOFU
+    ssh_host_key_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ssh_host_key_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ssh_host_key_status: Mapped[str] = mapped_column(String(20), default="unverified", nullable=False)  # unverified, pending, approved
+    ssh_host_key_pending_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ssh_host_key_pending_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     site_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sites.id", ondelete="SET NULL"), nullable=True

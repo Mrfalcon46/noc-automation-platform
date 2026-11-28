@@ -27,6 +27,7 @@ from app.schemas.config_job import (
     ConfigJobResponse,
     ConfigRollbackResponse,
 )
+from app.services.audit_service import record_audit_log
 from app.services.template_engine import TemplateEngine, render_guided_commands
 from app.tasks.config_tasks import execute_config_job_task
 
@@ -142,9 +143,34 @@ async def submit_config_job(
                 detail=f"Template with ID {payload.template_id} not found",
             )
 
+    # Reject reserved internal variable keys starting with "_" (e.g. _credential_id, _stop_on_failure)
+    user_vars = dict(payload.variables or {})
+    reserved_keys = [k for k in user_vars if str(k).startswith("_")]
+    if reserved_keys:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Reserved variable key(s) starting with '_' are not allowed: {', '.join(reserved_keys)}",
+        )
+
+    # N1a: Only ADMIN may supply a per-job credential_id override
+    if payload.credential_id is not None and current_user.role != UserRole.ADMIN:
+        await record_audit_log(
+            db,
+            actor=current_user,
+            action="config_job.credential_override",
+            target_type="config_job",
+            outcome="denied",
+            details={"credential_id": payload.credential_id, "device_ids": payload.device_ids},
+        )
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators may use a per-job credential override",
+        )
+
     job_uuid = str(uuid.uuid4())
 
-    merged_vars = dict(payload.variables or {})
+    merged_vars = dict(user_vars)
     if payload.stop_on_failure:
         merged_vars["_stop_on_failure"] = True
     if payload.credential_id is not None:
@@ -154,7 +180,6 @@ async def submit_config_job(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Credential with ID {payload.credential_id} not found",
             )
-        merged_vars["_credential_id"] = payload.credential_id
     if payload.guided_feature:
         merged_vars["_guided_feature"] = payload.guided_feature
         merged_vars["_guided_params"] = payload.guided_params or {}
@@ -167,6 +192,7 @@ async def submit_config_job(
         status="pending",
         total_devices=len(payload.device_ids),
         created_by_id=current_user.id,
+        credential_id=payload.credential_id,
     )
     db.add(job)
     await db.flush()
@@ -427,6 +453,12 @@ async def preview_config_diff(
     """
     Generate unified visual diff between switch's latest baseline snapshot and candidate config.
     """
+    reserved_keys = [k for k in (payload.variables or {}) if str(k).startswith("_")]
+    if reserved_keys:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Reserved variable key(s) starting with '_' are not allowed: {', '.join(reserved_keys)}",
+        )
     device = await db.scalar(select(Device).where(Device.id == payload.device_id))
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target device not found")
