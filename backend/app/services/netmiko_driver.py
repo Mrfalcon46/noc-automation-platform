@@ -291,7 +291,7 @@ class NetmikoDriver:
             with net_connect:
                 if params.get("secret"):
                     net_connect.enable()
-                config_text = net_connect.send_command(cmd)
+                config_text = net_connect.send_command(cmd, read_timeout=60)
                 return config_text.strip()
         except paramiko.SSHException as exc:
             logger.error(f"SSH host key verification failed on {device.hostname}: {exc}")
@@ -404,7 +404,7 @@ class NetmikoDriver:
                     net_connect.enable()
 
                 try:
-                    pre_change_backup = net_connect.send_command(backup_cmd).strip()
+                    pre_change_backup = net_connect.send_command(backup_cmd, read_timeout=60).strip()
                 except Exception as exc:
                     err = f"Pre-change backup failed for {device.hostname}: {exc} — aborting push (Contract C10)"
                     logger.error(err)
@@ -426,7 +426,7 @@ class NetmikoDriver:
                         "error": err,
                     }
 
-                output_log = net_connect.send_config_set(commands_list)
+                output_log = net_connect.send_config_set(commands_list, read_timeout=30)
 
                 # Scan output_log for CLI syntax and execution errors (prevent silent false-positives)
                 detected_errors = []
@@ -458,7 +458,7 @@ class NetmikoDriver:
                 # Capture post-change snapshot in the same SSH session (Phase 3 #2)
                 post_change_backup = ""
                 try:
-                    post_change_backup = net_connect.send_command(backup_cmd).strip()
+                    post_change_backup = net_connect.send_command(backup_cmd, read_timeout=60).strip()
                 except Exception as post_exc:
                     logger.warning(f"Could not take post-change backup for {device.hostname}: {post_exc}")
 
