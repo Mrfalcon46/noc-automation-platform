@@ -20,11 +20,11 @@ else
     python3 scripts/generate_secrets.py || true
 fi
 
-# Load .env so DB_USER and DB_NAME are available to compose checks
-set -a
-# shellcheck disable=SC1091
-source .env
-set +a
+# Safely read DB_USER and DB_NAME from .env without sourcing (dotenv values like APP_NAME may be unquoted)
+DB_USER="$(grep -E '^DB_USER=' .env | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '\r' || true)"
+DB_NAME="$(grep -E '^DB_NAME=' .env | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'" | tr -d '\r' || true)"
+DB_USER="${DB_USER:-noc_admin}"
+DB_NAME="${DB_NAME:-noc_platform}"
 
 # Generate self-signed TLS certificates if missing (M6)
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || echo 'localhost')"
@@ -40,7 +40,7 @@ docker compose up -d --build
 echo "[*] Waiting for PostgreSQL to be ready (max 60s)..."
 MAX_WAIT=20
 COUNT=0
-until docker compose exec -T db pg_isready -U "${DB_USER:-noc_admin}" -d "${DB_NAME:-noc_platform}" > /dev/null 2>&1; do
+until docker compose exec -T db pg_isready -U "${DB_USER}" -d "${DB_NAME}" > /dev/null 2>&1; do
     COUNT=$((COUNT + 1))
     if [ "${COUNT}" -ge "${MAX_WAIT}" ]; then
         echo "[ERROR] PostgreSQL did not become ready within 60s."
