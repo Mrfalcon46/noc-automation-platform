@@ -426,7 +426,35 @@ class NetmikoDriver:
                         "error": err,
                     }
 
-                output_log = net_connect.send_config_set(commands_list, read_timeout=30)
+                if (device.vendor or "").lower().strip() in ("huawei_vrp", "huawei"):
+                    net_connect.config_mode()
+                    base_p = re.escape(getattr(net_connect, "base_prompt", "") or "HUAWEI")
+                    prompt_re = rf"(?:{base_p}.*$|\]|\>)"
+                    confirm_re = rf"(?:\[[Yy]/[Nn]\]:|{base_p}.*$|\]|\>)"
+                    chunks: list[str] = []
+                    for cmd in commands_list:
+                        out = net_connect.send_command(
+                            cmd,
+                            expect_string=confirm_re,
+                            strip_prompt=False,
+                            strip_command=False,
+                            read_timeout=30,
+                        )
+                        chunks.append(out)
+                        if re.search(r"\[[Yy]/[Nn]\]:", out):
+                            chunks.append(
+                                net_connect.send_command(
+                                    "y",
+                                    expect_string=prompt_re,
+                                    strip_prompt=False,
+                                    strip_command=False,
+                                    read_timeout=30,
+                                )
+                            )
+                    net_connect.exit_config_mode()
+                    output_log = "\n".join(chunks)
+                else:
+                    output_log = net_connect.send_config_set(commands_list, read_timeout=30)
 
                 # Scan output_log for CLI syntax and execution errors (prevent silent false-positives)
                 detected_errors = []

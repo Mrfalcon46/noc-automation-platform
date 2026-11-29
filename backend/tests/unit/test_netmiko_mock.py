@@ -101,3 +101,43 @@ def test_push_configuration_fails_on_cli_syntax_error():
         assert "syntax/execution error" in result["error"]
         assert "% Invalid input detected" in result["error"]
         mock_connect_instance.save_config.assert_not_called()
+
+
+
+def test_huawei_vrp_config_set_auto_confirms_yn_prompt():
+    driver = NetmikoDriver()
+    device = Device(
+        id=103,
+        hostname="sw-huawei-yn",
+        ip_address="192.168.1.20",
+        vendor="huawei_vrp",
+        ssh_host_key_status="approved",
+        ssh_host_key_fingerprint="SHA256:labkey",
+    )
+    conn = MagicMock()
+    conn.__enter__.return_value = conn
+    conn.base_prompt = "HUAWEI"
+    conn.send_command.side_effect = [
+        "sysname sw-huawei-yn\n",
+        "[HUAWEI-XGigabitEthernet0/0/4]",
+        "Warning: Continue? [Y/N]:",
+        "[HUAWEI-XGigabitEthernet0/0/4]",
+        "[HUAWEI]",
+        "sysname sw-huawei-yn\n",
+    ]
+    conn.save_config.return_value = "Saved"
+
+    with (
+        patch("app.services.netmiko_driver.ConnectHandler", return_value=conn),
+        patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
+        patch("app.services.netmiko_driver.sync_release_device_lock"),
+    ):
+        res = driver.push_configuration(
+            device=device,
+            config_commands=["interface XGigabitEthernet0/0/4", "undo port link-type", "quit"],
+            credential=_lab_cred(),
+        )
+        assert res["status"] == "success"
+        # Verify "y" was sent in response to [Y/N]:
+        sent_cmds = [c.args[0] for c in conn.send_command.call_args_list]
+        assert "y" in sent_cmds
