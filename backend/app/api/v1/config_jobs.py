@@ -456,6 +456,8 @@ def _negate_line(line: str, is_huawei: bool, is_juniper: bool) -> tuple[str | No
     if is_huawei:
         if sl.startswith("undo "):
             return s[5:].strip(), None
+        if sl.startswith("port link-type "):
+            return "undo port link-type", None
         return f"undo {s}", None
     if sl.startswith("no "):
         return s[3:].strip(), None
@@ -541,6 +543,10 @@ def _build_rollback_commands(
                 for prev_line in prev_block[1:]:
                     if prev_line.strip().lower() not in {x.strip().lower() for x in block_out}:
                         block_out.append(prev_line)
+                if is_huawei and any(x.strip().lower() == "undo port link-type" for x in block_out):
+                    # Huawei VRP requires removing trunk/access VLANs before `undo port link-type`
+                    sub_cmds = [x for x in block_out[1:] if x.strip().lower() != "undo port link-type"]
+                    block_out = [block_out[0], *sub_cmds, " undo port link-type"]
                 if len(block_out) > 1:
                     block_out.append(exit_cmd)
                     rollback.extend(block_out)

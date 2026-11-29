@@ -287,3 +287,16 @@ async def test_p3_1_4_6_rollback_admin_only_preview_hash_drift_and_risky_command
         assert {entry.outcome for entry in risky_logs} == {"denied", "success"}
     finally:
         app.dependency_overrides.clear()
+
+
+
+def test_p3_huawei_undo_port_link_type_rollback_syntax():
+    cmds, _ = _build_rollback_commands(
+        "sysname SW1\ninterface XGigabitEthernet0/0/4\n",
+        "huawei_vrp",
+        "interface XGigabitEthernet0/0/4\n port link-type trunk\n port trunk allow-pass vlan 143\n quit",
+    )
+    lines = [ln.strip() for ln in cmds.splitlines()]
+    assert "undo port link-type" in lines
+    assert "undo port link-type trunk" not in lines
+    assert lines.index("undo port trunk allow-pass vlan 143") < lines.index("undo port link-type")
