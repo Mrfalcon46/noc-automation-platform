@@ -156,7 +156,7 @@ async def submit_config_job(
 
     if payload.raw_commands and payload.guided_feature:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Cannot supply both raw_commands and guided_feature in the same request",
         )
 
@@ -174,7 +174,7 @@ async def submit_config_job(
             )
             await db.commit()
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
 
@@ -196,7 +196,7 @@ async def submit_config_job(
                 )
             if not payload.confirm_risky:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Risky command(s) require confirm_risky=true: {', '.join(r[1] for r in risky)}",
                 )
             await record_audit_log(
@@ -230,7 +230,7 @@ async def submit_config_job(
         TemplateEngine.validate_variables_recursive(user_vars)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
 
@@ -311,7 +311,7 @@ async def submit_config_job(
                     verify_interface_exists_in_backup(target_iface, latest_bk.config_text)
         except (ValidationError, ValueError) as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Guided Builder validation failed: {exc}",
             ) from exc
         merged_vars["_guided_feature"] = payload.guided_feature
@@ -620,7 +620,7 @@ async def rollback_from_backup(
         orig_job = await db.scalar(select(ConfigJob).where(ConfigJob.id == orig_res.job_id))
         if orig_job and (orig_job.variables or {}).get("_is_rollback"):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Cannot rollback a rollback job",
             )
 
@@ -635,7 +635,7 @@ async def rollback_from_backup(
     try:
         rollback_commands, skipped_lines = _build_rollback_commands(raw_backup_text, device.vendor, pushed_config)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     preview_hash = hashlib.sha256(f"{backup.id}:{device.id}:{rollback_commands}".encode()).hexdigest()
 
@@ -676,7 +676,7 @@ async def rollback_from_backup(
 
     if not payload.preview_hash or payload.preview_hash != preview_hash:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Rollback confirmation failed: preview_hash is missing or does not match",
         )
 
@@ -835,12 +835,12 @@ async def preview_config_diff(
         TemplateEngine.validate_variables_recursive(payload.variables or {})
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     if payload.raw_commands and payload.guided_feature:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Cannot supply both raw_commands and guided_feature in the same request",
         )
 
@@ -859,7 +859,7 @@ async def preview_config_diff(
             )
             await db.commit()
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
     if payload.skip_interface_check:
@@ -912,7 +912,7 @@ async def preview_config_diff(
                 )
             except (ValidationError, ValueError) as exc:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Guided Builder validation failed: {exc}",
                 ) from exc
         else:
@@ -921,7 +921,7 @@ async def preview_config_diff(
                 validate_commands(candidate_config)
             except ValueError as exc:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=str(exc),
                 ) from exc
 
@@ -938,7 +938,7 @@ async def preview_config_diff(
         if target_iface:
             if not latest_backup:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=(
                         f"Guided Builder validation failed: Device '{device.hostname}' has no configuration backup "
                         f"to verify interface '{target_iface}'. Run a backup first or have an admin pass skip_interface_check=true."
@@ -948,7 +948,7 @@ async def preview_config_diff(
                 verify_interface_exists_in_backup(target_iface, latest_backup.config_text)
             except ValueError as exc:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"Guided Builder validation failed: {exc}",
                 ) from exc
 

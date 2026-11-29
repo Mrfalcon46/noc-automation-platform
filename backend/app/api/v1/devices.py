@@ -73,17 +73,17 @@ def _validate_cidrs(cidrs: list[str]) -> list[str]:
             net = ipaddress.ip_network(c, strict=False)
         except ValueError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"Invalid CIDR '{c}': {exc}",
             ) from exc
         if net.version == 4 and net.prefixlen < 16:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"CIDR '{c}' is broader than /16 (prefixlen {net.prefixlen} < 16 is not allowed)",
             )
         if net.version == 6 and net.prefixlen < 64:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"IPv6 CIDR '{c}' is broader than /64",
             )
         normalized.append(str(net))
@@ -781,7 +781,7 @@ async def backup_device_now(
     allowed_vendors = getattr(credential, "allowed_vendors", None) or []
     if allowed_vendors and (device.vendor or "").lower() not in [str(v).lower() for v in allowed_vendors]:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Credential '{credential.name}' is not allowed for vendor '{device.vendor}'",
         )
 

@@ -207,7 +207,7 @@ async def update_user_password(
     """Reset or change password for a user account (Admin only)."""
     if not any(ch.isalpha() for ch in payload.password) or not any(ch.isdigit() for ch in payload.password):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Password must contain at least one letter and one digit",
         )
     user = await db.scalar(select(User).where(User.id == user_id))
@@ -236,7 +236,7 @@ async def set_user_password(
     """Reset password or automatically provision user account if it does not exist yet (Admin only)."""
     if not any(ch.isalpha() for ch in payload.password) or not any(ch.isdigit() for ch in payload.password):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Password must contain at least one letter and one digit",
         )
 
