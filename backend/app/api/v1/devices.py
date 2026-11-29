@@ -14,16 +14,19 @@ Devices & Device Groups REST API Endpoints.
 import asyncio
 import ipaddress
 import json
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
 from app.config import get_settings
 from app.core.json_utils import safe_json_loads
+from app.models.config_job import ConfigBackup
 from app.models.device import Credential, Device, DeviceGroup, device_group_members
 from app.models.setting import AppSetting
 from app.models.user import User, UserRole
@@ -37,8 +40,8 @@ from app.schemas.device import (
     DeviceUpdate,
 )
 from app.services.audit_service import record_audit_log
-from app.services.device_sync import DeviceSyncService
-from app.services.netmiko_driver import scan_ssh_host_key
+from app.services.device_sync import DeviceSyncService, is_ip_in_cidrs
+from app.services.netmiko_driver import NetmikoDriver, scan_ssh_host_key
 from app.tasks.device_tasks import sync_devices_task
 
 router = APIRouter()
@@ -664,6 +667,173 @@ async def approve_device_review(
     await db.commit()
     await db.refresh(device)
     return device
+
+
+@router.post("/{device_id}/accept-new-ip", response_model=DeviceResponse)
+async def accept_device_new_ip(
+    device_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Accept a pending IP change from LibreNMS sync, clear host key approval so a rescan is required."""
+    device = await db.scalar(select(Device).where(Device.id == device_id))
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+    if not device.pending_new_ip:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No pending new IP to accept")
+
+    old_ip = device.ip_address
+    new_ip = device.pending_new_ip
+    device.ip_address = new_ip
+    device.pending_new_ip = None
+    device.rejected_sync_ip = None
+    device.review_state = "approved"
+    device.ssh_host_key_status = "unverified"
+    device.ssh_host_key_fingerprint = None
+    device.ssh_host_key_type = None
+    device.ssh_host_key_pending_fingerprint = None
+    device.ssh_host_key_pending_type = None
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="device.accept_new_ip",
+        target_type="device",
+        target_id=device.id,
+        details={"hostname": device.hostname, "old_ip": old_ip, "new_ip": new_ip},
+    )
+    await db.commit()
+    await db.refresh(device)
+    return device
+
+
+@router.post("/{device_id}/reject-new-ip", response_model=DeviceResponse)
+async def reject_device_new_ip(
+    device_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+):
+    """Reject a pending IP change from sync and remember it so sync does not re-flag the same IP."""
+    device = await db.scalar(select(Device).where(Device.id == device_id))
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+    if not device.pending_new_ip:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No pending new IP to reject")
+
+    rejected_ip = device.pending_new_ip
+    device.rejected_sync_ip = rejected_ip
+    device.pending_new_ip = None
+    device.review_state = "approved"
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="device.reject_new_ip",
+        target_type="device",
+        target_id=device.id,
+        details={"hostname": device.hostname, "ip_address": device.ip_address, "rejected_ip": rejected_ip},
+    )
+    await db.commit()
+    await db.refresh(device)
+    return device
+
+
+@router.post("/{device_id}/backup-now", status_code=status.HTTP_201_CREATED)
+async def backup_device_now(
+    device_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Read-only baseline configuration backup using pinned host-key verification (Admin & Engineer, audited)."""
+    device = await db.scalar(
+        select(Device)
+        .options(selectinload(Device.credential), selectinload(Device.groups))
+        .where(Device.id == device_id)
+    )
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+    if getattr(device, "review_state", "approved") == "needs_review":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device is flagged 'needs_review' and requires admin approval before SSH backup",
+        )
+
+    credential = device.credential
+    if credential is None:
+        cidr_setting = await db.scalar(select(AppSetting).where(AppSetting.key == DEFAULT_CRED_CIDRS_KEY))
+        eligible_cidrs = safe_json_loads(
+            cidr_setting.value if cidr_setting else None, [], context=DEFAULT_CRED_CIDRS_KEY
+        )
+        is_eligible = (
+            any(getattr(g, "is_default_cred_eligible", False) for g in (device.groups or []))
+            or is_ip_in_cidrs(device.ip_address, eligible_cidrs)
+        )
+        if is_eligible:
+            def_setting = await db.scalar(select(AppSetting).where(AppSetting.key == "default_ssh_credential_id"))
+            if def_setting and def_setting.value and def_setting.value.isdigit():
+                credential = await db.scalar(select(Credential).where(Credential.id == int(def_setting.value)))
+
+    if credential is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No SSH credential assigned and device is not eligible for default fallback",
+        )
+    allowed_vendors = getattr(credential, "allowed_vendors", None) or []
+    if allowed_vendors and (device.vendor or "").lower() not in [str(v).lower() for v in allowed_vendors]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Credential '{credential.name}' is not allowed for vendor '{device.vendor}'",
+        )
+
+    try:
+        config_text = await asyncio.to_thread(NetmikoDriver().backup_running_config, device, credential)
+    except PermissionError as exc:
+        await record_audit_log(
+            db,
+            actor=current_user,
+            action="device.backup_now",
+            target_type="device",
+            target_id=device.id,
+            outcome="failed",
+            details={"hostname": device.hostname, "reason": str(exc)},
+        )
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except Exception as exc:
+        await record_audit_log(
+            db,
+            actor=current_user,
+            action="device.backup_now",
+            target_type="device",
+            target_id=device.id,
+            outcome="failed",
+            details={"hostname": device.hostname, "reason": str(exc)},
+        )
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Backup failed: {exc}") from exc
+
+    backup = ConfigBackup(
+        device_id=device.id,
+        config_text=config_text,
+        backup_type="manual_baseline",
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(backup)
+    await db.flush()
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="device.backup_now",
+        target_type="device",
+        target_id=device.id,
+        outcome="success",
+        details={"hostname": device.hostname, "backup_id": backup.id, "backup_type": backup.backup_type},
+    )
+    await db.commit()
+    return {
+        "device_id": device.id,
+        "backup_id": backup.id,
+        "backup_type": backup.backup_type,
+        "created_at": backup.created_at,
+    }
 
 
 @router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)

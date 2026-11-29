@@ -76,6 +76,9 @@ export const devicesApi = {
   scanHostKey: (id) => api.post(`/devices/${id}/scan-host-key`),
   approveHostKey: (id, data) => api.post(`/devices/${id}/approve-host-key`, data || {}),
   approveReview: (id) => api.post(`/devices/${id}/approve-review`),
+  acceptNewIp: (id) => api.post(`/devices/${id}/accept-new-ip`),
+  rejectNewIp: (id) => api.post(`/devices/${id}/reject-new-ip`),
+  backupNow: (id) => api.post(`/devices/${id}/backup-now`),
   getSyncPolicy: () => api.get('/devices/sync-policy'),
   updateSyncPolicy: (data) => api.put('/devices/sync-policy', data),
 };

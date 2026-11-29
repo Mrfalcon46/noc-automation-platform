@@ -317,6 +317,10 @@ class DeviceSyncService:
                 ip_would_change = not _is_unspecified_ip(ip) and device.ip_address != ip
                 has_sensitive_trust = device.credential_id is not None or device.ssh_host_key_status == "approved"
                 if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
+                    if getattr(device, "rejected_sync_ip", None) == ip:
+                        device.last_seen_at = now
+                        updated += 1
+                        continue
                     # #5: Do not apply IP change when device has credential or approved host key
                     # Keep existing ssh_host_key approval intact; only flag needs_review and log
                     logger.warning(
@@ -324,6 +328,7 @@ class DeviceSyncService:
                         f"{device.hostname} (ID {device.id}); flagging needs_review."
                     )
                     device.review_state = "needs_review"
+                    device.pending_new_ip = ip
                     device.last_seen_at = now
                     updated += 1
                     continue
@@ -438,11 +443,16 @@ class DeviceSyncService:
                 ip_would_change = not _is_unspecified_ip(ip) and device.ip_address != ip
                 has_sensitive_trust = device.credential_id is not None or device.ssh_host_key_status == "approved"
                 if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
+                    if getattr(device, "rejected_sync_ip", None) == ip:
+                        device.last_seen_at = now
+                        updated += 1
+                        continue
                     logger.warning(
                         f"Async sync detected IP change ({device.ip_address} -> {ip}) for trusted device "
                         f"{device.hostname} (ID {device.id}); flagging needs_review."
                     )
                     device.review_state = "needs_review"
+                    device.pending_new_ip = ip
                     device.last_seen_at = now
                     updated += 1
                     continue

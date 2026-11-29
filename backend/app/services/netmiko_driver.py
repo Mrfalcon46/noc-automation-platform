@@ -58,6 +58,11 @@ NETMIKO_DEVICE_TYPE_MAP = {
 
 # Vendors that require legacy SSH key exchange algorithms (older firmware)
 LEGACY_SSH_VENDORS = {"huawei_vrp", "huawei", "hp_comware", "hp_procurve"}
+LEGACY_DISABLED_ALGORITHMS = {
+    "pubkeys": ["rsa-sha2-256", "rsa-sha2-512"],
+    "kex": [],       # Re-enable all kex algorithms (Paramiko 3.x/4.x disables SHA1 by default)
+    "keys": [],      # Re-enable all host key algorithms
+}
 
 # Vendor show running-config command mapping
 RUNNING_CONFIG_COMMANDS = {
@@ -114,11 +119,7 @@ def scan_ssh_host_key(host: str, port: int = 22, vendor: str = "", timeout: int 
     sock.settimeout(timeout)
     disabled_algos = None
     if (vendor or "").lower().strip() in LEGACY_SSH_VENDORS:
-        disabled_algos = {
-            "pubkeys": ["rsa-sha2-256", "rsa-sha2-512"],
-            "kex": [],
-            "keys": [],
-        }
+        disabled_algos = dict(LEGACY_DISABLED_ALGORITHMS)
     transport = paramiko.Transport(sock, disabled_algorithms=disabled_algos)
     try:
         transport.banner_timeout = timeout
@@ -214,11 +215,7 @@ class NetmikoDriver:
 
         # Allow legacy SSH key exchange for older switch firmware (Huawei VRP, HP Comware)
         if device.vendor in LEGACY_SSH_VENDORS:
-            params["disabled_algorithms"] = {
-                "pubkeys": ["rsa-sha2-256", "rsa-sha2-512"],
-                "kex": [],       # Re-enable all kex algorithms (Paramiko 3.x disables SHA1 by default)
-                "keys": [],      # Re-enable all host key algorithms
-            }
+            params["disabled_algorithms"] = dict(LEGACY_DISABLED_ALGORITHMS)
             params["conn_timeout"] = 30
 
         return params

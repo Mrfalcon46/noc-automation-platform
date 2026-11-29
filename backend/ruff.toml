@@ -1,0 +1,8 @@
+exclude = [
+    "scripts",
+    "seed_demo_data.py",
+    ".venv",
+]
+
+[lint]
+select = ["E4", "E7", "E9", "F"]

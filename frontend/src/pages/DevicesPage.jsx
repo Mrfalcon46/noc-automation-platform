@@ -177,6 +177,36 @@ export const DevicesPage = () => {
     }
   };
 
+  const handleAcceptNewIp = async (device) => {
+    if (!window.confirm(`Accept new IP ${device.pending_new_ip} for ${device.hostname}? Host key approval will be cleared and must be rescanned.`)) return;
+    try {
+      await devicesApi.acceptNewIp(device.id);
+      toast.success(`Accepted new IP ${device.pending_new_ip} for ${device.hostname} (host key rescan required)`);
+      await fetchDevices(false);
+    } catch (err) {
+      toast.error('Accept new IP failed: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleRejectNewIp = async (device) => {
+    try {
+      await devicesApi.rejectNewIp(device.id);
+      toast.success(`Rejected IP ${device.pending_new_ip} for ${device.hostname}`);
+      await fetchDevices(false);
+    } catch (err) {
+      toast.error('Reject new IP failed: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
+  const handleBackupNow = async (device) => {
+    try {
+      const res = await devicesApi.backupNow(device.id);
+      toast.success(`Baseline backup #${res.data?.backup_id} saved for ${device.hostname}`);
+    } catch (err) {
+      toast.error('Backup failed: ' + (err.response?.data?.detail || err.message));
+    }
+  };
+
   const openSyncPolicyModal = async () => {
     try {
       const res = await devicesApi.getSyncPolicy();
@@ -612,7 +642,9 @@ export const DevicesPage = () => {
                   <td>
                     <AlertBadge severity={d.status || 'active'} />
                     {d.review_state === 'needs_review' && (
-                      <span className="badge badge-warn" style={{ marginLeft: '4px' }}>Needs Review</span>
+                      <span className="badge badge-warn" style={{ marginLeft: '4px' }}>
+                        {d.pending_new_ip ? `Needs Review (New IP: ${d.pending_new_ip})` : 'Needs Review'}
+                      </span>
                     )}
                     {d.ssh_host_key_status === 'approved' ? (
                       <span className="badge badge-ok" style={{ marginLeft: '4px' }} title={d.ssh_host_key_fingerprint || ''}>Key Pinned</span>
@@ -627,7 +659,17 @@ export const DevicesPage = () => {
                   </td>
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      {isAdmin && d.review_state === 'needs_review' && (
+                      {isAdmin && d.pending_new_ip && (
+                        <>
+                          <button className="btn btn-primary btn-sm" onClick={() => handleAcceptNewIp(d)}>
+                            Accept new IP
+                          </button>
+                          <button className="btn btn-secondary btn-sm" onClick={() => handleRejectNewIp(d)}>
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      {isAdmin && d.review_state === 'needs_review' && !d.pending_new_ip && (
                         <button className="btn btn-secondary btn-sm" onClick={() => handleApproveReview(d)}>
                           Approve Review
                         </button>
@@ -640,6 +682,11 @@ export const DevicesPage = () => {
                       {isAdmin && d.ssh_host_key_pending_fingerprint && (
                         <button className="btn btn-primary btn-sm" onClick={() => handleApproveHostKey(d)}>
                           Approve Key
+                        </button>
+                      )}
+                      {user?.role !== 'viewer' && (
+                        <button className="btn btn-secondary btn-sm" onClick={() => handleBackupNow(d)} title="Take read-only baseline backup now">
+                          Backup now
                         </button>
                       )}
                       <button

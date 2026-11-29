@@ -104,6 +104,8 @@ class DeviceResponse(DeviceBase):
     id: int
     librenms_id: int | None = None
     review_state: str = "approved"
+    pending_new_ip: str | None = None
+    rejected_sync_ip: str | None = None
     ssh_host_key_fingerprint: str | None = None
     ssh_host_key_type: str | None = None
     ssh_host_key_status: str = "unverified"

@@ -54,6 +54,7 @@ export const ConfigWizardPage = () => {
   const [activeJob, setActiveJob] = useState(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [stopOnFailure, setStopOnFailure] = useState(true);
+  const [skipInterfaceCheck, setSkipInterfaceCheck] = useState(false);
   const [previewTab, setPreviewTab] = useState('commands'); // 'commands' or 'diff'
   const [diffText, setDiffText] = useState('');
   const [loadingDiff, setLoadingDiff] = useState(false);
@@ -88,7 +89,7 @@ export const ConfigWizardPage = () => {
     acl_name: 'RESTRICT_GUEST',
     action: 'permit',
     protocol: 'tcp',
-    source: '10.100.0.0 0.0.0.255',
+    source: '10.100.0.0/24',
     destination: 'any',
     port: '443',
   });
@@ -211,6 +212,7 @@ export const ConfigWizardPage = () => {
           device_id: selectedDeviceIds[0],
           guided_feature: guidedFeature,
           guided_params: getGuidedParams(),
+          skip_interface_check: isAdmin ? skipInterfaceCheck : false,
         });
         setPreviewConfig(res.data?.candidate_config || '');
         setDiffText(res.data?.diff || '');
@@ -257,6 +259,7 @@ export const ConfigWizardPage = () => {
         variables: configMode === 'template' ? templateVariables : {},
         guided_feature: configMode === 'guided' ? guidedFeature : null,
         guided_params: configMode === 'guided' ? getGuidedParams() : null,
+        skip_interface_check: isAdmin && configMode === 'guided' ? skipInterfaceCheck : false,
       };
       const res = await configJobsApi.previewDiff(payload);
       setDiffText(res.data?.diff || '! No diff changes detected between baseline and candidate config.');
@@ -323,6 +326,7 @@ export const ConfigWizardPage = () => {
         credential_id: overrideCredentialId ? Number(overrideCredentialId) : null,
         guided_feature: configMode === 'guided' ? guidedFeature : null,
         guided_params: configMode === 'guided' ? getGuidedParams() : null,
+        skip_interface_check: isAdmin && configMode === 'guided' ? skipInterfaceCheck : false,
         dry_run: false,
       };
       const res = await configJobsApi.submit(payload);
@@ -1167,6 +1171,30 @@ export const ConfigWizardPage = () => {
                 onChange={(e) => setRawCommands(e.target.value)}
                 style={{ fontFamily: 'var(--font-sans)' }}
               />
+            </div>
+          )}
+
+          {isAdmin && configMode === 'guided' && (guidedFeature === 'interface' || (guidedFeature === 'vlan' && vlanData.port)) && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1rem', fontSize: '0.85rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={skipInterfaceCheck}
+                onChange={(e) => setSkipInterfaceCheck(e.target.checked)}
+              />
+              <span>Skip interface existence check (Admin only, audited)</span>
+            </label>
+          )}
+
+          {previewErrors.length > 0 && (
+            <div style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '6px', background: 'rgba(220, 38, 38, 0.08)', border: '1px solid rgba(220, 38, 38, 0.35)', color: '#991b1b', fontSize: '0.85rem' }}>
+              {previewErrors.map((errMsg, idx) => (
+                <div key={idx}>{errMsg}</div>
+              ))}
+              {previewErrors.some((m) => String(m).toLowerCase().includes('no configuration backup')) && (
+                <div style={{ marginTop: '0.4rem', fontWeight: 600 }}>
+                  Hint: Run Backup now first on the <Link to="/devices" style={{ textDecoration: 'underline' }}>Devices page</Link>{isAdmin ? ' or check "Skip interface existence check" above.' : '.'}
+                </div>
+              )}
             </div>
           )}
 

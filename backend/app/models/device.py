@@ -101,6 +101,8 @@ class Device(Base):
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="active", nullable=False)  # active, down, maintenance
     review_state: Mapped[str] = mapped_column(String(30), default="approved", nullable=False, index=True)  # approved, needs_review
+    pending_new_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    rejected_sync_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
 
     # SSH Host Key Pinning (H2 / N1d) — SHA-256 fingerprint + key type, no TOFU
     ssh_host_key_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)

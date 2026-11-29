@@ -381,3 +381,227 @@ def test_8_low_items_extra_forbid_vlan_ranges_audit_sanitize_and_safe_json():
 
     assert safe_json_loads("{bad-json", default=["fallback"]) == ["fallback"]
     assert safe_json_loads('["10.0.0.0/24"]', default=[]) == ["10.0.0.0/24"]
+
+
+
+@pytest.mark.asyncio
+async def test_followup_1_backup_now_endpoint_rbac_pinned_and_audited(test_async_session):
+    """Backup-now allows ADMIN/ENGINEER (audited, read-only), denies VIEWER with 403."""
+    from app.models.config_job import ConfigBackup
+
+    cred = Credential(name="bk-cred", username="noc", encrypted_password=encrypt_value("Pass123!"))
+    test_async_session.add(cred)
+    await test_async_session.flush()
+
+    dev = Device(
+        hostname="sw-bk-1",
+        ip_address="192.168.88.10",
+        vendor="cisco_ios",
+        credential_id=cred.id,
+        review_state="approved",
+        ssh_host_key_status="approved",
+        ssh_host_key_fingerprint="SHA256:bkkey",
+    )
+    eng = User(email="eng_bk@noc.local", hashed_password=hash_password("Pass123!"), full_name="Eng", role=UserRole.ENGINEER)
+    viewer = User(email="view_bk@noc.local", hashed_password=hash_password("Pass123!"), full_name="View", role=UserRole.VIEWER)
+    test_async_session.add_all([dev, eng, viewer])
+    await test_async_session.commit()
+
+    current_actor = {"user": viewer}
+
+    async def _override_db():
+        yield test_async_session
+
+    async def _override_user():
+        return current_actor["user"]
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_view = await client.post(f"/api/v1/devices/{dev.id}/backup-now")
+            assert r_view.status_code == 403
+
+            current_actor["user"] = eng
+            with patch(
+                "app.api.v1.devices.NetmikoDriver.backup_running_config",
+                return_value="hostname sw-bk-1\ninterface GigabitEthernet0/1\n",
+            ):
+                r_eng = await client.post(f"/api/v1/devices/{dev.id}/backup-now")
+            assert r_eng.status_code == 201
+            body = r_eng.json()
+            assert body["backup_type"] == "manual_baseline"
+
+        bk = (await test_async_session.execute(
+            select(ConfigBackup).where(ConfigBackup.id == body["backup_id"])
+        )).scalar_one()
+        assert "interface GigabitEthernet0/1" in bk.config_text
+
+        audit = (await test_async_session.execute(
+            select(AuditLog).where(AuditLog.action == "device.backup_now")
+        )).scalar_one()
+        assert audit.outcome == "success"
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_followup_2_sync_review_accept_and_reject_new_ip(test_async_session):
+    """Admin Reject remembers rejected IP across next sync; Accept updates IP & clears host key."""
+    from unittest.mock import AsyncMock
+
+    admin = User(email="adm_ip@noc.local", hashed_password=hash_password("Pass123!"), full_name="Adm", role=UserRole.ADMIN)
+    dev = Device(
+        hostname="sw-sync-ip",
+        ip_address="192.168.10.10",
+        vendor="cisco_ios",
+        review_state="approved",
+        ssh_host_key_status="approved",
+        ssh_host_key_type="ssh-rsa",
+        ssh_host_key_fingerprint="SHA256:pinned",
+    )
+    test_async_session.add_all([admin, dev])
+    await test_async_session.commit()
+
+    mock_client = MagicMock()
+    mock_client.reload_credentials_async = AsyncMock()
+    mock_client.get_devices = AsyncMock(return_value=[
+        {"hostname": "sw-sync-ip", "ip": "192.168.10.99", "os": "ios", "status": 1},
+    ])
+    svc = DeviceSyncService(librenms_client=mock_client)
+    await svc.sync_devices_async(test_async_session)
+    await test_async_session.refresh(dev)
+    assert dev.review_state == "needs_review"
+    assert dev.pending_new_ip == "192.168.10.99"
+    assert dev.ssh_host_key_status == "approved"
+
+    async def _override_db():
+        yield test_async_session
+
+    async def _override_user():
+        return admin
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # Reject new IP -> approved, rejected_sync_ip remembered, host key preserved
+            r_rej = await client.post(f"/api/v1/devices/{dev.id}/reject-new-ip")
+            assert r_rej.status_code == 200
+            await test_async_session.refresh(dev)
+            assert dev.review_state == "approved"
+            assert dev.rejected_sync_ip == "192.168.10.99"
+            assert dev.pending_new_ip is None
+            assert dev.ssh_host_key_status == "approved"
+
+            # Next sync with same rejected IP does NOT re-flag needs_review
+            await svc.sync_devices_async(test_async_session)
+            await test_async_session.refresh(dev)
+            assert dev.review_state == "approved"
+            assert dev.ip_address == "192.168.10.10"
+
+            # Different new IP -> flagged needs_review again, then Admin Accept updates IP & clears host key
+            mock_client.get_devices = AsyncMock(return_value=[
+                {"hostname": "sw-sync-ip", "ip": "192.168.10.88", "os": "ios", "status": 1},
+            ])
+            await svc.sync_devices_async(test_async_session)
+            await test_async_session.refresh(dev)
+            assert dev.review_state == "needs_review"
+            assert dev.pending_new_ip == "192.168.10.88"
+
+            r_acc = await client.post(f"/api/v1/devices/{dev.id}/accept-new-ip")
+            assert r_acc.status_code == 200
+            await test_async_session.refresh(dev)
+            assert dev.ip_address == "192.168.10.88"
+            assert dev.review_state == "approved"
+            assert dev.pending_new_ip is None
+            assert dev.ssh_host_key_status == "unverified"
+            assert dev.ssh_host_key_fingerprint is None
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_followup_3_real_frontend_guided_payloads_pass_extra_forbid():
+    """Exact default payloads from ConfigWizardPage.jsx getGuidedParams() must pass extra='forbid'."""
+    frontend_payloads = {
+        "vlan": {
+            "vlan_id": 100,
+            "name": "DATA_VLAN",
+            "port": "GigabitEthernet0/1",
+            "mode": "access",
+            "allowed_vlans": "10,20,100",
+        },
+        "interface": {
+            "interface_name": "GigabitEthernet0/2",
+            "description": "Uplink to Core Firewall",
+            "admin_state": "no shutdown",
+            "speed": "auto",
+        },
+        "route": {
+            "destination": "10.50.0.0",
+            "netmask": "255.255.255.0",
+            "next_hop": "10.0.0.254",
+            "metric": 1,
+        },
+        "acl": {
+            "acl_name": "RESTRICT_GUEST",
+            "action": "permit",
+            "protocol": "tcp",
+            "source": "10.100.0.0/24",
+            "destination": "any",
+            "port": 443,
+        },
+        "services": {
+            "ntp_primary": "pool.ntp.org",
+            "ntp_secondary": "time.google.com",
+            "dns_primary": "1.1.1.1",
+            "syslog_host": "10.0.0.20",
+        },
+        "hostname": {
+            "hostname": "sw-core-01",
+            "banner_motd": "AUTHORIZED ACCESS ONLY - NOC PLATFORM",
+        },
+    }
+    for feature, params in frontend_payloads.items():
+        model = validate_guided_params(feature, params)
+        assert model is not None
+
+
+def test_followup_4_netmiko_honors_key_policy_and_report_only_mode(caplog):
+    """Verify Netmiko honors net_connect.key_policy, legacy disabled_algorithms match, and report_only logs."""
+    from netmiko import ConnectHandler
+
+    from app.services.netmiko_driver import LEGACY_DISABLED_ALGORITHMS, PinnedHostKeyPolicy
+
+    policy = PinnedHostKeyPolicy(expected_fingerprint="SHA256:expected", device_label="sw-test (192.0.2.1)")
+    conn = ConnectHandler(
+        device_type="cisco_ios",
+        host="192.0.2.1",
+        username="noc",
+        password="secret",
+        auto_connect=False,
+        system_host_keys=False,
+        alt_host_keys=False,
+    )
+    conn.key_policy = policy
+    ssh_client = conn._build_ssh_client()
+    assert ssh_client._policy is policy
+
+    # Legacy disabled_algorithms consistency between scan and login
+    dev_hw = Device(hostname="hw1", ip_address="192.0.2.2", vendor="huawei_vrp")
+    cred = Credential(name="hwc", username="noc", encrypted_password=encrypt_value("Pass123!"))
+    params = NetmikoDriver.build_connection_params(dev_hw, cred)
+    assert params["disabled_algorithms"] == LEGACY_DISABLED_ALGORITHMS
+
+    # report_only mode logs warning without raising
+    key2 = paramiko.RSAKey.generate(2048)
+    ro_policy = PinnedHostKeyPolicy(
+        expected_fingerprint="SHA256:different",
+        device_label="sw-ro (192.0.2.3)",
+        report_only=True,
+    )
+    with caplog.at_level("WARNING"):
+        ro_policy.missing_host_key(None, "192.0.2.3", key2)
+    assert "REPORT-ONLY" in caplog.text
