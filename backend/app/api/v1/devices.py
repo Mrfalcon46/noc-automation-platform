@@ -14,6 +14,7 @@ Devices & Device Groups REST API Endpoints.
 import asyncio
 import ipaddress
 import json
+import re
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -43,6 +44,7 @@ from app.schemas.device import (
 from app.services.audit_service import record_audit_log
 from app.services.backup_redaction import redact_config_secrets
 from app.services.device_sync import DeviceSyncService, is_ip_in_cidrs
+from app.services.librenms import LibreNMSClient
 from app.services.netmiko_driver import NetmikoDriver, scan_ssh_host_key
 from app.tasks.device_tasks import sync_devices_task
 
@@ -535,6 +537,69 @@ async def get_device(
             detail=f"Device with ID {device_id} not found",
         )
     return device
+
+
+@router.get("/{device_id}/ports")
+async def get_device_ports(
+    device_id: int,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+):
+    """Fetch switch ports from LibreNMS API, falling back to latest ConfigBackup interfaces."""
+    device = await db.scalar(select(Device).where(Device.id == device_id))
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+
+    ports_out: list[dict[str, str]] = []
+    seen_names: set[str] = set()
+
+    try:
+        client = LibreNMSClient()
+        await client.reload_credentials_async(db)
+        target = device.librenms_id or device.hostname
+        raw_ports = await client.get_device_ports(target)
+        for p in raw_ports:
+            if not isinstance(p, dict):
+                continue
+            name = str(p.get("ifName") or p.get("ifDescr") or "").strip()
+            if not name or name.lower().startswith(("null", "inloopback")):
+                continue
+            if name in seen_names:
+                continue
+            seen_names.add(name)
+            ports_out.append({
+                "name": name,
+                "alias": str(p.get("ifAlias") or "").strip(),
+                "oper_status": str(p.get("ifOperStatus") or "").strip(),
+                "admin_status": str(p.get("ifAdminStatus") or "").strip(),
+                "source": "librenms",
+            })
+    except Exception:
+        pass
+
+    if not ports_out:
+        latest_bk = await db.scalar(
+            select(ConfigBackup)
+            .where(ConfigBackup.device_id == device.id)
+            .order_by(ConfigBackup.created_at.desc())
+            .limit(1)
+        )
+        if latest_bk and latest_bk.config_text:
+            for line in latest_bk.config_text.splitlines():
+                m = re.match(r"^\s*interface\s+(\S+)", line, re.IGNORECASE)
+                if m:
+                    name = m.group(1).strip()
+                    if name not in seen_names and not name.lower().startswith(("null", "inloopback")):
+                        seen_names.add(name)
+                        ports_out.append({
+                            "name": name,
+                            "alias": "",
+                            "oper_status": "",
+                            "admin_status": "",
+                            "source": "backup",
+                        })
+
+    return ports_out
 
 
 @router.put("/{device_id}", response_model=DeviceResponse)

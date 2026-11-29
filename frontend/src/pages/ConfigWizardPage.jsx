@@ -57,6 +57,9 @@ export const ConfigWizardPage = () => {
   const [skipInterfaceCheck, setSkipInterfaceCheck] = useState(false);
   const [preflightResult, setPreflightResult] = useState(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
+  const [devicePorts, setDevicePorts] = useState([]);
+  const [loadingPorts, setLoadingPorts] = useState(false);
+  const [customPortMode, setCustomPortMode] = useState(false);
   const [previewTab, setPreviewTab] = useState('commands'); // 'commands' or 'diff'
   const [diffText, setDiffText] = useState('');
   const [loadingDiff, setLoadingDiff] = useState(false);
@@ -128,6 +131,31 @@ export const ConfigWizardPage = () => {
       setDefaultCredentialId(res.data?.credential_id || null);
     }).catch(() => {});
   }, [singleTargetId]);
+
+  useEffect(() => {
+    if (selectedDeviceIds.length === 1 && typeof devicesApi.getPorts === 'function') {
+      setLoadingPorts(true);
+      devicesApi.getPorts(selectedDeviceIds[0])
+        .then((res) => {
+          const ports = Array.isArray(res.data) ? res.data : [];
+          setDevicePorts(ports);
+          if (ports.length > 0) {
+            setCustomPortMode(false);
+            const names = new Set(ports.map((p) => p.name));
+            setInterfaceData((prev) =>
+              names.has(prev.interface_name) ? prev : { ...prev, interface_name: ports[0].name }
+            );
+            setVlanData((prev) =>
+              !prev.port || names.has(prev.port) ? prev : { ...prev, port: ports[0].name }
+            );
+          }
+        })
+        .catch(() => setDevicePorts([]))
+        .finally(() => setLoadingPorts(false));
+    } else {
+      setDevicePorts([]);
+    }
+  }, [selectedDeviceIds]);
 
   const runPreflight = async (testLogin = false) => {
     if (!selectedDeviceIds.length || typeof configJobsApi.preflight !== 'function') return;
@@ -873,13 +901,41 @@ export const ConfigWizardPage = () => {
                       />
                     </div>
                     <div>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Assign to Interface (Optional)</label>
-                      <input
-                        className="input"
-                        placeholder="e.g. GigabitEthernet0/1 or Ethernet1/1"
-                        value={vlanData.port}
-                        onChange={(e) => setVlanData({ ...vlanData, port: e.target.value })}
-                      />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          Assign to Interface (Optional) {loadingPorts ? '• syncing ports...' : ''}
+                        </label>
+                        {devicePorts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomPortMode((v) => !v)}
+                            style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.75rem', cursor: 'pointer', padding: 0 }}
+                          >
+                            {customPortMode ? 'Use port list' : 'Type manually'}
+                          </button>
+                        )}
+                      </div>
+                      {devicePorts.length > 0 && !customPortMode ? (
+                        <select
+                          className="input"
+                          value={vlanData.port}
+                          onChange={(e) => setVlanData({ ...vlanData, port: e.target.value })}
+                        >
+                          <option value="">-- None (VLAN only) --</option>
+                          {devicePorts.map((p) => (
+                            <option key={p.name} value={p.name}>
+                              {p.name}{p.alias ? ` — ${p.alias}` : ''}{p.oper_status ? ` (${p.oper_status})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          className="input"
+                          placeholder="e.g. GigabitEthernet0/0/1 or GigabitEthernet0/1"
+                          value={vlanData.port}
+                          onChange={(e) => setVlanData({ ...vlanData, port: e.target.value })}
+                        />
+                      )}
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Port Mode</label>
@@ -909,13 +965,40 @@ export const ConfigWizardPage = () => {
                 {guidedFeature === 'interface' && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                     <div>
-                      <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Port Name *</label>
-                      <input
-                        className="input"
-                        placeholder="e.g. GigabitEthernet0/2"
-                        value={interfaceData.interface_name}
-                        onChange={(e) => setInterfaceData({ ...interfaceData, interface_name: e.target.value })}
-                      />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                          Port Name * {loadingPorts ? '• syncing ports...' : ''}
+                        </label>
+                        {devicePorts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomPortMode((v) => !v)}
+                            style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '0.75rem', cursor: 'pointer', padding: 0 }}
+                          >
+                            {customPortMode ? 'Use port list' : 'Type manually'}
+                          </button>
+                        )}
+                      </div>
+                      {devicePorts.length > 0 && !customPortMode ? (
+                        <select
+                          className="input"
+                          value={interfaceData.interface_name}
+                          onChange={(e) => setInterfaceData({ ...interfaceData, interface_name: e.target.value })}
+                        >
+                          {devicePorts.map((p) => (
+                            <option key={p.name} value={p.name}>
+                              {p.name}{p.alias ? ` — ${p.alias}` : ''}{p.oper_status ? ` (${p.oper_status})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          className="input"
+                          placeholder="e.g. GigabitEthernet0/0/1 or GigabitEthernet0/2"
+                          value={interfaceData.interface_name}
+                          onChange={(e) => setInterfaceData({ ...interfaceData, interface_name: e.target.value })}
+                        />
+                      )}
                     </div>
                     <div>
                       <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Description *</label>

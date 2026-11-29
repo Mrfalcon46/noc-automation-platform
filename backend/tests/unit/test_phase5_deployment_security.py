@@ -129,3 +129,65 @@ def test_m7_sync_unknown_os_fqdn_and_vendor_protection():
         assert dev.vendor == "cisco_ios"
         assert dev.review_state == "needs_review"
     Base.metadata.drop_all(engine)
+
+
+
+@pytest.mark.asyncio
+async def test_get_device_ports_from_librenms_and_backup_fallback(test_async_session):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.api.deps import get_current_user, get_db
+    from app.core.security import hash_password
+    from app.main import app
+    from app.models.config_job import ConfigBackup
+    from app.models.user import User, UserRole
+
+    eng = User(email="eng_ports@noc.local", hashed_password=hash_password("Pass123!"), full_name="Eng", role=UserRole.ENGINEER)
+    dev = Device(librenms_id=1, hostname="192.168.1.20", ip_address="192.168.1.20", vendor="huawei_vrp")
+    test_async_session.add_all([eng, dev])
+    await test_async_session.flush()
+    test_async_session.add(
+        ConfigBackup(
+            device_id=dev.id,
+            config_text="sysname sw1\ninterface GigabitEthernet0/0/1\ninterface GigabitEthernet0/0/18\n",
+            backup_type="manual_baseline",
+        )
+    )
+    await test_async_session.commit()
+
+    async def _override_db():
+        yield test_async_session
+
+    async def _override_user():
+        return eng
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            with (
+                patch("app.api.v1.devices.LibreNMSClient.reload_credentials_async", new=AsyncMock()),
+                patch(
+                    "app.api.v1.devices.LibreNMSClient.get_device_ports",
+                    new=AsyncMock(return_value=[
+                        {"ifName": "GigabitEthernet0/0/1", "ifAlias": "Uplink", "ifOperStatus": "up"},
+                        {"ifName": "NULL0", "ifAlias": "", "ifOperStatus": "up"},
+                    ]),
+                ),
+            ):
+                r1 = await client.get(f"/api/v1/devices/{dev.id}/ports")
+            assert r1.status_code == 200
+            assert r1.json() == [{"name": "GigabitEthernet0/0/1", "alias": "Uplink", "oper_status": "up", "admin_status": "", "source": "librenms"}]
+
+            # Fallback to ConfigBackup when LibreNMS returns empty
+            with (
+                patch("app.api.v1.devices.LibreNMSClient.reload_credentials_async", new=AsyncMock()),
+                patch("app.api.v1.devices.LibreNMSClient.get_device_ports", new=AsyncMock(return_value=[])),
+            ):
+                r2 = await client.get(f"/api/v1/devices/{dev.id}/ports")
+            assert r2.status_code == 200
+            assert [p["name"] for p in r2.json()] == ["GigabitEthernet0/0/1", "GigabitEthernet0/0/18"]
+            assert all(p["source"] == "backup" for p in r2.json())
+    finally:
+        app.dependency_overrides.clear()

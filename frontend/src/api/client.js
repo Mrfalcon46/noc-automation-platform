@@ -65,6 +65,7 @@ export const devicesApi = {
   get: (id) => api.get(`/devices/${id}`),
   update: (id, data) => api.put(`/devices/${id}`, data),
   sync: () => api.post('/devices/sync'),
+  getPorts: (id) => api.get(`/devices/${id}/ports`),
   getBackups: (id) => api.get(`/config-jobs/devices/${id}/backups`),
   bulkAssignCredential: (deviceIds, credentialId, options = {}) =>
     api.post('/devices/bulk-assign-credential', {

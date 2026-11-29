@@ -256,3 +256,23 @@ class LibreNMSClient:
         except httpx.HTTPError as exc:
             logger.error(f"Error fetching devices from LibreNMS (sync): {exc}")
             raise
+
+    async def get_device_ports(self, hostname_or_id: str | int) -> list[dict[str, Any]]:
+        """Fetch SNMP-discovered ports/interfaces for a device from LibreNMS."""
+        if not self.base_url or not self.api_token:
+            return []
+
+        url = f"{self.base_url}/api/v0/devices/{hostname_or_id}/ports"
+        params = {"columns": "port_id,ifName,ifDescr,ifAlias,ifOperStatus,ifAdminStatus"}
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(url, headers=self.headers, params=params)
+                response.raise_for_status()
+                data = response.json()
+                ports = data.get("ports", []) if isinstance(data, dict) else data
+                if isinstance(ports, dict):
+                    return list(ports.values())
+                return ports if isinstance(ports, list) else []
+        except httpx.HTTPError as exc:
+            logger.warning(f"Error fetching ports for '{hostname_or_id}' from LibreNMS: {exc}")
+            return []
