@@ -129,9 +129,9 @@ OS_VENDOR_MAP = {
 
 
 def map_os_to_vendor(os_str: str | None) -> str:
-    """Map a LibreNMS OS string to a Netmiko vendor driver."""
+    """Map a LibreNMS OS string to a Netmiko vendor driver, or 'unknown' if unrecognized (M7)."""
     if not os_str:
-        return "cisco_ios"
+        return "unknown"
     raw = str(os_str).lower().strip()
     if raw in OS_VENDOR_MAP:
         return OS_VENDOR_MAP[raw]
@@ -169,7 +169,7 @@ def map_os_to_vendor(os_str: str | None) -> str:
     if "linux" in clean_os or "cumulus" in clean_os or "sonic" in clean_os:
         return "linux"
 
-    return "cisco_ios"
+    return "unknown"
 
 
 def _extract_device_fields(item: dict[str, Any]) -> dict[str, Any]:
@@ -190,10 +190,13 @@ def _extract_device_fields(item: dict[str, Any]) -> dict[str, Any]:
     if isinstance(hostname, str):
         hostname = hostname.strip()
 
-    raw_ip = item.get("overwrite_ip") or item.get("ip") or hostname or ""
-    ip = str(raw_ip).strip() if raw_ip else ""
-    if len(ip) > 45:
-        ip = ip[:45]
+    # M7: Never fall back to hostname or truncate an FQDN into ip_address
+    raw_ip = item.get("overwrite_ip") or item.get("ip") or ""
+    ip_candidate = str(raw_ip).strip() if raw_ip else ""
+    try:
+        ip = str(ipaddress.ip_address(ip_candidate)) if ip_candidate else ""
+    except ValueError:
+        ip = ""
 
     os_name = item.get("os") or item.get("os_name") or item.get("type")
     vendor = map_os_to_vendor(os_name)
@@ -333,11 +336,23 @@ class DeviceSyncService:
                     updated += 1
                     continue
 
+                if has_sensitive_trust and vendor != "unknown" and device.vendor != vendor:
+                    logger.warning(
+                        f"Sync detected vendor change ({device.vendor} -> {vendor}) for trusted device "
+                        f"{device.hostname} (ID {device.id}); flagging needs_review."
+                    )
+                    device.review_state = "needs_review"
+                    device.last_seen_at = now
+                    updated += 1
+                    continue
+
                 if librenms_id is not None:
                     device.librenms_id = librenms_id
                 device.hostname = hostname
-                device.ip_address = ip
-                device.vendor = vendor
+                if ip:
+                    device.ip_address = ip
+                if vendor != "unknown":
+                    device.vendor = vendor
                 device.hardware = hardware
                 device.os_version = os_version
                 device.location = location
@@ -345,11 +360,11 @@ class DeviceSyncService:
                 device.last_seen_at = now
                 updated += 1
             else:
-                eligible = is_ip_in_cidrs(ip, eligible_cidrs)
+                eligible = (vendor != "unknown") and bool(ip) and is_ip_in_cidrs(ip, eligible_cidrs)
                 new_device = Device(
                     librenms_id=librenms_id,
                     hostname=hostname,
-                    ip_address=ip,
+                    ip_address=ip or hostname[:45],
                     vendor=vendor,
                     hardware=hardware,
                     os_version=os_version,
@@ -457,11 +472,23 @@ class DeviceSyncService:
                     updated += 1
                     continue
 
+                if has_sensitive_trust and vendor != "unknown" and device.vendor != vendor:
+                    logger.warning(
+                        f"Sync detected vendor change ({device.vendor} -> {vendor}) for trusted device "
+                        f"{device.hostname} (ID {device.id}); flagging needs_review."
+                    )
+                    device.review_state = "needs_review"
+                    device.last_seen_at = now
+                    updated += 1
+                    continue
+
                 if librenms_id is not None:
                     device.librenms_id = librenms_id
                 device.hostname = hostname
-                device.ip_address = ip
-                device.vendor = vendor
+                if ip:
+                    device.ip_address = ip
+                if vendor != "unknown":
+                    device.vendor = vendor
                 device.hardware = hardware
                 device.os_version = os_version
                 device.location = location
@@ -469,11 +496,11 @@ class DeviceSyncService:
                 device.last_seen_at = now
                 updated += 1
             else:
-                eligible = is_ip_in_cidrs(ip, eligible_cidrs)
+                eligible = (vendor != "unknown") and bool(ip) and is_ip_in_cidrs(ip, eligible_cidrs)
                 new_device = Device(
                     librenms_id=librenms_id,
                     hostname=hostname,
-                    ip_address=ip,
+                    ip_address=ip or hostname[:45],
                     vendor=vendor,
                     hardware=hardware,
                     os_version=os_version,

@@ -20,7 +20,9 @@
 - Redacted backup secrets + Fernet-encrypted `raw_config_encrypted` + VIEWER output redaction (H3).
 - Moved per-device locks to `noeviction` Redis with UUID tokens (M1); idempotent job redelivery + task time limit (M2); `409`/force credential delete (M4); engineer self-update RBAC (M8); proxy-aware IP rate limiting with fail-open logging (M9); `func.lower(email)` login lookup (M10).
 
-### Phase 5: Dependencies, TLS, Compose & Docs (M5, M6)
-- Pinned all backend dependencies with `backend/requirements.lock`, added `pip-audit` & `gitleaks` to CI.
-- Enabled TLS 1.2/1.3 + HTTP->HTTPS redirect + HSTS-on-HTTPS-only + static asset security headers in `frontend/nginx.conf`.
-- Removed default `REDIS_PASSWORD`/`FLOWER_PASSWORD` fallbacks, added CI Fernet key to `_INSECURE_SECRETS`, removed unused `WEBHOOK_SECRET`, and disabled `/api/docs` when `DEBUG=false`.
+### Phase 5: Dependencies, TLS, Compose & Docs (M5, M6, M7)
+- Pinned all backend dependencies with hashed `backend/requirements.lock` (`pip wheel --require-hashes` in `Dockerfile`), added `pip-audit` & `gitleaks` to CI (`python-jose==3.5.0`).
+- Enabled TLS 1.2/1.3 (`fullchain.pem`/`privkey.pem`) + HTTP→HTTPS redirect + HSTS-on-HTTPS-only + static asset security headers in `frontend/nginx.conf`, plus `scripts/generate_certs.sh`.
+- Removed default `REDIS_PASSWORD`/`FLOWER_PASSWORD` fallbacks, switched Redis healthchecks to `REDISCLI_AUTH`, added CI Fernet key to `_INSECURE_SECRETS`, removed unused `WEBHOOK_SECRET`, and disabled `/api/docs` when `DEBUG=false`.
+- **M7**: LibreNMS sync maps unknown OS strings to `"unknown"` (never `"cisco_ios"`), stops falling back/truncating FQDNs into `ip_address`, and flags trusted devices for `needs_review` instead of silently overwriting `vendor` or `ip_address`.
+- **M1 & M9**: Dedicated `noeviction` broker Redis DB `/1` for device locks; Nginx overwrites `X-Forwarded-For` with `$remote_addr` and `uvicorn` runs with `--proxy-headers`.

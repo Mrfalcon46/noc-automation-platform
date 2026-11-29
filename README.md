@@ -1,46 +1,47 @@
-# 🚀 NOC Automation & Network Incident Orchestration Platform
+# NOC Automation & Network Incident Orchestration Platform
 
-An enterprise-grade, automated Network Operations Center (NOC) platform that integrates **LibreNMS** network telemetry, automated incident ticketing, multi-criteria engineer assignment, **Meta WhatsApp Cloud API** incident notifications & 2-way ACK webhooks, and safe **Netmiko/Nornir** switch configuration automation with pre-change backup snapshots.
+An automated Network Operations Center (NOC) platform integrating **LibreNMS** (port `8080`) network telemetry, automated incident ticketing, engineer assignment, and **Netmiko** switch configuration automation with strict security controls.
 
 ---
 
-## 🏗️ Architectural Overview
+## Architectural Overview
 
 ```
  ┌─────────────────────────────────────────────────────────────────────────────┐
- │                         NOC Edge Gateway (Nginx :80)                        │
+ │                NOC Edge Gateway (Nginx :80 -> :443 HTTPS)                   │
  └───────────────────────┬─────────────────────────────┬───────────────────────┘
                          │                             │
                ┌─────────▼─────────┐         ┌─────────▼─────────┐
                │ React + Vite SPA  │         │ FastAPI REST / WS │
-               │ (Dark Mode UI)    │         │ (Async Core)      │
                └───────────────────┘         └─────────┬─────────┘
                                                        │
                          ┌─────────────────────────────┼─────────────────────────────┐
                          │                             │                             │
                ┌─────────▼─────────┐         ┌─────────▼─────────┐         ┌─────────▼─────────┐
                │ Celery Default    │         │ Celery Config     │         │ External Services │
-               │ (Alerts & Notify) │         │ (Isolated Queue)  │         │ (Meta API, Libre) │
+               │ (Alerts & Notify) │         │ (Isolated Queue)  │         │ (LibreNMS :8080)  │
                └─────────┬─────────┘         └─────────┬─────────┘         └───────────────────┘
                          │                             │
                          └──────────────┬──────────────┘
                                         │
                          ┌──────────────▼──────────────┐
                          │ PostgreSQL 16 & Redis 7     │
+                         │ Broker DB 0 / Locks DB 1    │
                          └─────────────────────────────┘
 ```
 
 ---
 
-## ✨ Key Features
+## Security & Operations Highlights
 
-* **Multi-Vendor Switch Automation**: Netmiko SSH driver with support for Cisco IOS, NX-OS, Arista EOS, Juniper Junos, HP ProCurve, and Linux/FRR.
-* **Pre-Change Running-Config Snapshots (Contract C10)**: Automated `show running-config` capture before applying any changes.
-* **Per-Device Atomic Redis Mutex (Contract C5)**: Prevents conflicting concurrent configuration pushes to the same switch.
-* **LibreNMS Idempotent Poller & Alert Deduplication (Contract C4)**: Real-time telemetry ingestion with immutable state transition history logs.
-* **Automated Ticketing & Engineer Assignment**: Priority escalation (P1/P2/P3), skill/vendor/site rule matching, on-call fallback, and workload balancing.
-* **Meta WhatsApp Cloud API (Graph API v20.0+)**: Structured template incident notifications with quick-reply buttons and 2-way interactive webhook commands (`ACK <TICKET>`, `RESOLVE <TICKET>`).
-* **Automated Email Fallback (SMTP)**: Instant failover to SMTP email on any non-retryable WhatsApp delivery failure.
-* **Modern Dark-Mode Frontend**: Glassmorphism aesthetic, live terminal log streaming, and 4-step configuration push wizard.
+* **HTTPS & TLS Certificates**: Nginx terminates TLS 1.2/1.3 on `:443` (`/etc/nginx/certs/fullchain.pem` & `privkey.pem`) and redirects `:80` to HTTPS. `start_noc.sh` automatically runs `scripts/generate_certs.sh` to create a self-signed SAN certificate if missing.
+* **Roles (RBAC)**:
+  * **ADMIN**: Full inventory/credential vault management, default credential & bulk assign, LibreNMS sync policy & `needs_review` IP `Accept`/`Reject`, SSH host key scan/approve/replace, `skip_interface_check`, `confirm_risky`, rollback preview/execution, and `GET /api/v1/audit-logs`.
+  * **ENGINEER**: Run config jobs on approved devices, `Backup now`, `preflight`, `preview-diff`, and self-profile updates.
+  * **VIEWER**: Read-only status and job counts; denied (`403`) on credentials, backups, diffs, and audit logs.
+* **SSH Host Key Approval (No TOFU)**: `PinnedHostKeyPolicy` verifies the server fingerprint on the **same** Paramiko connection before authentication. Unapproved or mismatched keys abort before credentials are sent.
+* **Command Guardrails**: Start-anchored validation blocks destructive commands (`reload`, `rel`, `do reload`, `write erase`, `wr er`, `erase flash:`, `reset saved-configuration`, `copy ... startup-config`, `configure replace`, `boot system`, shell escapes). Risky commands (`username ... privilege 15`, `snmp-server community ... RW`, `no aaa new-model`, `no ip ssh`, `line vty`) require `ADMIN` + `confirm_risky=true`.
+* **Surgical Rollback Preview**: Rollback is `ADMIN`-only and preview-first (`confirm=false` returns commands, diff, `drift_warning`, `skipped_lines`, and `preview_hash`; `confirm=true` verifies `preview_hash`).
+* **Supported Vendors**: Cisco IOS / IOS-XE / NX-OS, Arista EOS, **Huawei VRP**, HP ProCurve / Comware, MikroTik, Fortinet, Palo Alto, Dell, VyOS, and Linux/FRR. **Juniper Junos** pushes are currently refused until a full commit/rollback flow is implemented.
 
-> 💡 **Test Expansion Note**: As you extend the platform with additional network vendor drivers, alert dispatchers, or custom business logic, automated unit and integration tests should be added to `backend/tests/` to maintain high test coverage and prevent regression.
+See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) for full details.

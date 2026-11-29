@@ -11,13 +11,25 @@ Lock release uses an atomic Lua script to prevent race conditions where one
 job could accidentally release another job's lock between a GET and DELETE.
 """
 
+from urllib.parse import urlparse, urlunparse
+
 import redis as sync_redis
 import redis.asyncio as aioredis
 
 from app.config import get_settings
 
 settings = get_settings()
-_LOCK_URL = settings.LOCK_REDIS_URL or settings.CELERY_BROKER_URL
+
+
+def derive_lock_redis_url(lock_url: str, broker_url: str) -> str:
+    """Use explicit LOCK_REDIS_URL or the noeviction broker Redis on its own DB index (/1)."""
+    if lock_url:
+        return lock_url
+    parsed = urlparse(broker_url)
+    return urlunparse(parsed._replace(path="/1"))
+
+
+_LOCK_URL = derive_lock_redis_url(settings.LOCK_REDIS_URL, settings.CELERY_BROKER_URL)
 
 # ── Async Redis Client (FastAPI endpoints, WebSocket pub/sub) ────
 redis_cache = aioredis.from_url(

@@ -47,16 +47,18 @@ services:
     networks:
       - backend-internal-net
 
-  # ── Redis Broker (Celery Queues — Contract C2, noeviction) ────
+  # ── Redis Broker (Celery queues DB 0 & Device Locks DB 1 — noeviction) ──
   redis-broker:
     image: redis:7-alpine
     container_name: noc-redis-broker
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}"
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}"]
     volumes:
       - redis_broker_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}", "--no-auth-warning", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -68,16 +70,18 @@ services:
     networks:
       - backend-internal-net
 
-  # ── Redis Cache (App Cache & Device Locks — LRU eviction) ─────
+  # ── Redis Cache (App Cache & Rate Limiting — LRU eviction) ────
   redis-cache:
     image: redis:7-alpine
     container_name: noc-redis-cache
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}"
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}"]
     volumes:
       - redis_cache_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}", "--no-auth-warning", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -119,7 +123,7 @@ services:
       dockerfile: Dockerfile
     container_name: noc-backend
     restart: unless-stopped
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--forwarded-allow-ips=*"]
     environment:
       <<: [*backend-env, *whatsapp-env]
     depends_on:

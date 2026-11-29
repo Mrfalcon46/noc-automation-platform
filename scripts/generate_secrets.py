@@ -66,15 +66,15 @@ def main() -> None:
         changed = True
         print("[generate-secrets] Generated new strong DB_PASSWORD.")
 
-    if _is_weak(_current_value(content, "WEBHOOK_SECRET")):
-        content = _replace(content, "WEBHOOK_SECRET", _secrets.token_urlsafe(32))
-        changed = True
-        print("[generate-secrets] Generated new strong WEBHOOK_SECRET.")
-
     if _is_weak(_current_value(content, "REDIS_PASSWORD")):
         content = _replace(content, "REDIS_PASSWORD", _secrets.token_urlsafe(24))
         changed = True
         print("[generate-secrets] Generated new strong REDIS_PASSWORD.")
+
+    if _is_weak(_current_value(content, "FLOWER_PASSWORD")):
+        content = _replace(content, "FLOWER_PASSWORD", _secrets.token_urlsafe(24))
+        changed = True
+        print("[generate-secrets] Generated new strong FLOWER_PASSWORD.")
 
     if changed:
         with open(ENV_PATH, "w", encoding="utf-8") as handle:

@@ -12,7 +12,7 @@ if [ ! -f .env ]; then
     echo "[!] Generated default .env file. Please review your secrets."
 fi
 
-# Ensure strong SECRET_KEY / ENCRYPTION_KEY (C-2)
+# Ensure strong SECRET_KEY / ENCRYPTION_KEY / DB_PASSWORD / REDIS_PASSWORD / FLOWER_PASSWORD (C-2)
 echo "[*] Ensuring strong secrets in .env..."
 if [ -x "backend/.venv/bin/python" ]; then
     backend/.venv/bin/python scripts/generate_secrets.py || true
@@ -20,24 +20,41 @@ else
     python3 scripts/generate_secrets.py || true
 fi
 
-# Build and start Docker services
+# Load .env so DB_USER and DB_NAME are available to compose checks
+set -a
+# shellcheck disable=SC1091
+source .env
+set +a
+
+# Generate self-signed TLS certificates if missing (M6)
+HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || echo 'localhost')"
+if [ ! -f "certs/fullchain.pem" ] || [ ! -f "certs/privkey.pem" ]; then
+    echo "[*] TLS certs missing — generating self-signed certificate for ${HOST_IP}..."
+    bash scripts/generate_certs.sh "${HOST_IP}"
+fi
+
+# Build and start Docker services (init-container `migrate` runs alembic upgrade head)
 echo "[*] Pulling and building Docker images..."
 docker compose up -d --build
 
-echo "[*] Waiting for PostgreSQL to be ready..."
+echo "[*] Waiting for PostgreSQL to be ready (max 60s)..."
+MAX_WAIT=20
+COUNT=0
 until docker compose exec -T db pg_isready -U "${DB_USER:-noc_admin}" -d "${DB_NAME:-noc_platform}" > /dev/null 2>&1; do
-    echo "  - Waiting for database socket..."
+    COUNT=$((COUNT + 1))
+    if [ "${COUNT}" -ge "${MAX_WAIT}" ]; then
+        echo "[ERROR] PostgreSQL did not become ready within 60s."
+        exit 1
+    fi
+    echo "  - Waiting for database socket (${COUNT}/${MAX_WAIT})..."
     sleep 3
 done
-
-echo "[*] Running database migrations..."
-docker compose exec -T backend alembic upgrade head
 
 echo "[*] Initializing production operational defaults..."
 docker compose exec -T backend python scripts/init_production.py
 
 echo "==================================================="
 echo "[OK] NOC Automation Platform is LIVE & Operational!"
-echo "  - Web Dashboard:    http://$(hostname -I | awk '{print $1}') (or http://localhost)"
-echo "  - OpenAPI Docs:     http://localhost/api/docs (DEBUG=true only)"
+echo "  - Web Dashboard:    https://${HOST_IP} (or https://localhost)"
+echo "  - OpenAPI Docs:     https://localhost/api/docs (DEBUG=true only)"
 echo "==================================================="

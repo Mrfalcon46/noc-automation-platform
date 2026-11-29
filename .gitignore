@@ -1,8 +1,16 @@
 # Environment & Secrets
 .env
-.env.local
-*.env
+.env.*
 !.env.example
+
+# TLS Certificates, Keys & Logs
+certs/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.log
 
 # Python & Virtual Environments
 __pycache__/

@@ -34,8 +34,8 @@ def test_map_os_to_vendor():
     assert map_os_to_vendor("dell") == "dell_os10"
     assert map_os_to_vendor("cumulus") == "linux"
     assert map_os_to_vendor("vyos") == "vyos"
-    assert map_os_to_vendor(None) == "cisco_ios"
-    assert map_os_to_vendor("unknown_brand_xyz") == "cisco_ios"
+    assert map_os_to_vendor(None) == "unknown"
+    assert map_os_to_vendor("unknown_brand_xyz") == "unknown"
 
 
 def test_extract_device_fields_edge_cases():
