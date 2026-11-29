@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "007_config_templates_credential_id"
+revision = "007_template_cred_id"
 down_revision = "006_backup_encrypted_raw"
 branch_labels = None
 depends_on = None
