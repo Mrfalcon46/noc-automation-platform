@@ -49,6 +49,16 @@ def _record_device_result(
         db.flush()
 
     is_success = exec_result["status"] == "success"
+    if is_success and exec_result.get("post_change_backup"):
+        db.add(
+            ConfigBackup(
+                device_id=device_id,
+                config_text=exec_result["post_change_backup"],
+                backup_type="post_change",
+                job_id=job.id,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
     result_record = ConfigResult(
         job_id=job.id,
         device_id=device_id,
@@ -169,6 +179,22 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                         rendered_config="",
                         output_log="",
                         error_message="Device is flagged 'needs_review' and requires admin approval before configuration changes",
+                        execution_duration_ms=0,
+                        executed_at=datetime.now(timezone.utc),
+                    ))
+                    job.failed_count += 1
+                    db.commit()
+                    continue
+
+                if (getattr(device, "vendor", "") or "").lower().strip() in ("juniper_junos", "juniper"):
+                    logger.warning(f"Device {device.hostname} uses juniper_junos; push is currently unsupported")
+                    db.add(ConfigResult(
+                        job_id=job.id,
+                        device_id=device.id,
+                        status="failed",
+                        rendered_config="",
+                        output_log="",
+                        error_message="Push to juniper_junos is unsupported until a full commit/rollback flow is implemented",
                         execution_duration_ms=0,
                         executed_at=datetime.now(timezone.utc),
                     ))

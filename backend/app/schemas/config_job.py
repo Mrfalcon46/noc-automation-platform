@@ -379,6 +379,7 @@ class ConfigJobCreate(BaseModel):
     guided_feature: str | None = None
     guided_params: dict | None = None
     skip_interface_check: bool = False
+    confirm_risky: bool = False
 
 
 class ConfigDiffPreviewRequest(BaseModel):
@@ -389,6 +390,7 @@ class ConfigDiffPreviewRequest(BaseModel):
     guided_feature: str | None = None
     guided_params: dict | None = None
     skip_interface_check: bool = False
+    confirm_risky: bool = False
 
 
 class ConfigDiffPreviewResponse(BaseModel):
@@ -399,11 +401,27 @@ class ConfigDiffPreviewResponse(BaseModel):
     diff: str
 
 
+class ConfigRollbackRequest(BaseModel):
+    confirm: bool = False
+    preview_hash: str | None = None
+
+
+class SkippedRollbackLine(BaseModel):
+    line: str
+    reason: str
+
+
 class ConfigRollbackResponse(BaseModel):
+    mode: str = "executed"  # "preview" | "executed"
     message: str
-    rollback_job_id: str
+    rollback_job_id: str | None = None
     target_device_id: int
     backup_id: int
+    commands: str | None = None
+    diff: str | None = None
+    drift_warning: str | None = None
+    skipped_lines: list[SkippedRollbackLine] = Field(default_factory=list)
+    preview_hash: str | None = None
 
 
 class ConfigJobResponse(BaseModel):

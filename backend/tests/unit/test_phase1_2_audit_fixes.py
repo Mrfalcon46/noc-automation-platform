@@ -244,9 +244,9 @@ def test_6_config_tasks_refuses_needs_review_and_enforces_allowed_vendors():
             credential_id=cred_cisco.id,
         )
         dev_mismatch = Device(
-            hostname="sw-junos",
+            hostname="sw-huawei-mismatch",
             ip_address="192.168.1.51",
-            vendor="juniper_junos",
+            vendor="huawei_vrp",
             review_state="approved",
             credential_id=cred_cisco.id,
         )

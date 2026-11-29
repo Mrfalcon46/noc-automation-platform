@@ -143,35 +143,49 @@ async def test_rollback_from_backup(
 
     orig_job = ConfigJob(
         job_id="orig-rb-test-01",
-        raw_commands="interface Gi0/1\n no shutdown\nexit",
+        raw_commands="ntp server 10.0.0.5",
         status="completed",
         total_devices=1,
     )
     test_async_session.add(orig_job)
+    await test_async_session.flush()
+    backup = ConfigBackup(
+        device_id=dev.id,
+        config_text="hostname sw-rollback-01\n",
+        backup_type="pre_change",
+        job_id=orig_job.id,
+    )
+    test_async_session.add(backup)
     await test_async_session.flush()
     test_async_session.add(
         ConfigResult(
             job_id=orig_job.id,
             device_id=dev.id,
             status="success",
-            rendered_config="interface Gi0/1\n no shutdown\nexit",
+            rendered_config="ntp server 10.0.0.5",
+            backup_id=backup.id,
         )
     )
-
-    backup = ConfigBackup(
-        device_id=dev.id,
-        config_text="hostname sw-rollback-01\ninterface Gi0/1\n shutdown\n",
-        backup_type="pre_change",
-        job_id=orig_job.id,
-    )
-    test_async_session.add(backup)
     await test_async_session.flush()
 
+    prev = await async_client.post(
+        f"/api/v1/config-jobs/backups/{backup.id}/rollback",
+        headers=auth_headers,
+        json={"confirm": False},
+    )
+    assert prev.status_code == 202
+    preview_hash = prev.json()["preview_hash"]
+
     with patch("app.tasks.config_tasks.execute_config_job_task.delay") as mock_delay:
-        res = await async_client.post(f"/api/v1/config-jobs/backups/{backup.id}/rollback", headers=auth_headers)
+        res = await async_client.post(
+            f"/api/v1/config-jobs/backups/{backup.id}/rollback",
+            headers=auth_headers,
+            json={"confirm": True, "preview_hash": preview_hash},
+        )
         assert res.status_code == 202
         data = res.json()
         assert data["target_device_id"] == dev.id
         assert data["backup_id"] == backup.id
+        assert data["mode"] == "executed"
         assert "Rollback job dispatched" in data["message"]
         mock_delay.assert_called_once()

@@ -7,6 +7,8 @@ Config Jobs & Backups REST API Endpoints.
   GET  /api/v1/config-jobs/backups/{backup_id} → Get full running-config snapshot text (Contract C10)
 """
 
+import hashlib
+import re
 import uuid
 from typing import Annotated
 
@@ -26,11 +28,13 @@ from app.schemas.config_job import (
     ConfigDiffPreviewResponse,
     ConfigJobCreate,
     ConfigJobResponse,
+    ConfigRollbackRequest,
     ConfigRollbackResponse,
+    SkippedRollbackLine,
     validate_guided_params,
 )
 from app.services.audit_service import record_audit_log
-from app.services.command_guardrails import validate_commands
+from app.services.command_guardrails import find_risky_commands, validate_commands
 from app.services.template_engine import (
     TemplateEngine,
     render_guided_commands,
@@ -158,6 +162,36 @@ async def submit_config_job(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=str(exc),
             ) from exc
+
+        risky = find_risky_commands(payload.raw_commands)
+        if risky:
+            if current_user.role != UserRole.ADMIN:
+                await record_audit_log(
+                    db,
+                    actor=current_user,
+                    action="config_job.risky_command",
+                    target_type="config_job",
+                    outcome="denied",
+                    details={"commands": [r[0] for r in risky], "device_ids": payload.device_ids},
+                )
+                await db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Risky commands require administrator approval",
+                )
+            if not payload.confirm_risky:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Risky command(s) require confirm_risky=true: {', '.join(r[1] for r in risky)}",
+                )
+            await record_audit_log(
+                db,
+                actor=current_user,
+                action="config_job.risky_command",
+                target_type="config_job",
+                outcome="success",
+                details={"commands": [r[0] for r in risky], "device_ids": payload.device_ids},
+            )
 
     if not payload.template_id and not payload.raw_commands and not payload.guided_feature:
         raise HTTPException(
@@ -350,27 +384,62 @@ async def list_device_backups(
     return result.scalars().all()
 
 
-def _negate_line(line: str, is_huawei: bool, is_juniper: bool) -> str | None:
-    """Return the vendor-native negation of a single configuration command (skipping sensitive access lines)."""
+def _strip_volatile_lines(config_text: str) -> str:
+    """Remove timestamps, comments, and volatile markers before comparing config drift."""
+    volatile_prefixes = (
+        "!",
+        "#",
+        "building configuration",
+        "current configuration",
+        "last configuration change",
+        "nvram config last updated",
+        "ntp clock-period",
+    )
+    cleaned = [
+        ln.rstrip()
+        for ln in (config_text or "").splitlines()
+        if ln.strip() and not ln.strip().lower().startswith(volatile_prefixes)
+    ]
+    return "\n".join(cleaned)
+
+
+def _ios_vlan_proven_absent(backup_text: str, vlan_id: str) -> bool:
+    """Return True only if 'show vlan brief' in backup_text proves vlan_id did not exist."""
+    lines = (backup_text or "").splitlines()
+    in_brief = False
+    for ln in lines:
+        low = ln.strip().lower()
+        if "show vlan brief" in low or (low.startswith("vlan") and "name" in low and "status" in low):
+            in_brief = True
+            continue
+        if in_brief and re.match(rf"^\s*{re.escape(vlan_id)}\b", ln):
+            return False
+    return in_brief
+
+
+def _negate_line(line: str, is_huawei: bool, is_juniper: bool) -> tuple[str | None, str | None]:
+    """Return (negated_command, skip_reason) for a single configuration line."""
     s = line.strip()
     sl = s.lower()
     if not s or sl in ("quit", "exit", "return", "commit", "#", "!"):
-        return None
+        return None, None
+    if sl in ("no shutdown", "undo shutdown"):
+        return None, "Refusing to convert 'no shutdown'/'undo shutdown' into 'shutdown' to avoid outage"
     if sl.startswith(("username ", "enable secret", "aaa ", "line vty", "ip ssh", "ssh ")):
-        return None
+        return None, "Sensitive management/access line skipped for safety"
     if is_juniper:
         if s.startswith("set "):
-            return "delete " + s[4:]
+            return "delete " + s[4:], None
         if s.startswith("delete "):
-            return "set " + s[7:]
-        return None
+            return "set " + s[7:], None
+        return None, "Unsupported Junos line for automatic negation"
     if is_huawei:
-        if s.lower().startswith("undo "):
-            return s[5:].strip()
-        return f"undo {s}"
-    if s.lower().startswith("no "):
-        return s[3:].strip()
-    return f"no {s}"
+        if sl.startswith("undo "):
+            return s[5:].strip(), None
+        return f"undo {s}", None
+    if sl.startswith("no "):
+        return s[3:].strip(), None
+    return f"no {s}", None
 
 
 def _extract_block_from_backup(backup_text: str, header_prefix: str) -> list[str]:
@@ -393,20 +462,21 @@ def _extract_block_from_backup(backup_text: str, header_prefix: str) -> list[str
     return block
 
 
-def _build_rollback_commands(backup_text: str, vendor: str, pushed_config: str = "") -> str:
+def _build_rollback_commands(
+    backup_text: str, vendor: str, pushed_config: str = ""
+) -> tuple[str, list[dict[str, str]]]:
     """
-    Build surgical, vendor-native rollback commands for ANY pushed configuration:
-      - Restores previous values (sysname/hostname, interface block, VLAN) from backup_text.
-      - Negates newly added commands (VLANs, routes, ACLs, NTP/DNS/syslog, shutdown, etc.).
-      - Falls back to sanitized backup_text when no original job commands exist.
+    Build surgical, vendor-native rollback commands and return (commands_str, skipped_lines).
+    Refuses if no pushed_config or no reversible commands exist.
     """
     v = (vendor or "").lower().strip()
     is_juniper = v in ("juniper_junos", "juniper")
     is_huawei = v in ("huawei_vrp", "huawei", "hp_comware")
+    is_ios = v in ("cisco_ios", "cisco_xe")
     exit_cmd = " quit" if is_huawei else " exit"
     backup_lines_lower = {ln.strip().lower() for ln in (backup_text or "").splitlines() if ln.strip()}
+    skipped_lines: list[dict[str, str]] = []
 
-    # If we know the exact commands pushed by the job, generate a surgical rollback
     if pushed_config and pushed_config.strip():
         rollback: list[str] = []
         current_ctx: str | None = None
@@ -418,24 +488,36 @@ def _build_rollback_commands(backup_text: str, vendor: str, pushed_config: str =
                 return
             existed_in_backup = current_ctx.lower() in backup_lines_lower
             if current_ctx.lower().startswith("vlan ") and not existed_in_backup:
-                neg = _negate_line(current_ctx, is_huawei, is_juniper)
-                if neg:
-                    rollback.append(neg)
+                vlan_id = current_ctx.split()[1] if len(current_ctx.split()) > 1 else ""
+                if is_ios and not _ios_vlan_proven_absent(backup_text, vlan_id):
+                    skipped_lines.append({
+                        "line": current_ctx,
+                        "reason": "Cannot verify VLAN was newly created without 'show vlan brief' in pre-change backup; skipping 'no vlan'",
+                    })
+                else:
+                    neg, reason = _negate_line(current_ctx, is_huawei, is_juniper)
+                    if neg:
+                        rollback.append(neg)
+                    elif reason:
+                        skipped_lines.append({"line": current_ctx, "reason": reason})
             elif current_ctx.lower().startswith("acl ") and not existed_in_backup:
-                neg = _negate_line(current_ctx, is_huawei, is_juniper)
+                neg, reason = _negate_line(current_ctx, is_huawei, is_juniper)
                 if neg:
                     rollback.append(neg)
+                elif reason:
+                    skipped_lines.append({"line": current_ctx, "reason": reason})
             else:
-                # Restore previous block settings if present, and negate newly pushed subcommands
                 prev_block = _extract_block_from_backup(backup_text, current_ctx)
                 prev_lower = {b.strip().lower() for b in prev_block}
                 block_out: list[str] = [current_ctx]
                 for sub in ctx_cmds:
                     sl = sub.strip().lower()
                     if sl not in prev_lower:
-                        neg = _negate_line(sub, is_huawei, is_juniper)
+                        neg, reason = _negate_line(sub, is_huawei, is_juniper)
                         if neg:
                             block_out.append(f" {neg}")
+                        elif reason:
+                            skipped_lines.append({"line": sub, "reason": reason})
                 for prev_line in prev_block[1:]:
                     if prev_line.strip().lower() not in {x.strip().lower() for x in block_out}:
                         block_out.append(prev_line)
@@ -464,16 +546,20 @@ def _build_rollback_commands(backup_text: str, vendor: str, pushed_config: str =
                 prev = next((ln.strip() for ln in (backup_text or "").splitlines() if ln.strip().lower().startswith(prefix)), None)
                 if prev:
                     rollback.append(prev)
+                else:
+                    skipped_lines.append({"line": s, "reason": "Previous hostname/sysname not found in backup"})
             elif sl not in backup_lines_lower:
-                neg = _negate_line(s, is_huawei, is_juniper)
+                neg, reason = _negate_line(s, is_huawei, is_juniper)
                 if neg:
                     rollback.append(neg)
+                elif reason:
+                    skipped_lines.append({"line": s, "reason": reason})
 
         flush_ctx()
         if rollback:
             rendered_rollback = "\n".join(rollback)
             validate_commands(rendered_rollback)
-            return rendered_rollback
+            return rendered_rollback, skipped_lines
 
     raise ValueError(
         "Cannot generate safe surgical rollback: no pushed_config recorded or no reversible commands found"
@@ -484,11 +570,13 @@ def _build_rollback_commands(backup_text: str, vendor: str, pushed_config: str =
 async def rollback_from_backup(
     backup_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+    payload: ConfigRollbackRequest | None = None,
 ):
     """
-    1-Click Automated Rollback (Contract C10).
-    Generates validated surgical rollback commands and dispatches via Celery.
+    1-Click Automated Rollback (Contract C10, ADMIN-only).
+    Preview-first (confirm=false) returns commands, diff, drift_warning, skipped_lines, and preview_hash.
+    confirm=true verifies preview_hash before dispatching Celery rollback job.
     """
     backup = await db.scalar(select(ConfigBackup).where(ConfigBackup.id == backup_id))
     if not backup:
@@ -503,18 +591,68 @@ async def rollback_from_backup(
             detail="Device is flagged 'needs_review' and requires admin approval before rollback",
         )
 
-    pushed_config = ""
-    if backup.job_id:
+    orig_res = await db.scalar(select(ConfigResult).where(ConfigResult.backup_id == backup.id))
+    if not orig_res and backup.job_id:
         orig_res = await db.scalar(
             select(ConfigResult).where(ConfigResult.job_id == backup.job_id, ConfigResult.device_id == device.id)
         )
-        if orig_res and orig_res.rendered_config:
-            pushed_config = orig_res.rendered_config
+    if orig_res and orig_res.job_id:
+        orig_job = await db.scalar(select(ConfigJob).where(ConfigJob.id == orig_res.job_id))
+        if orig_job and (orig_job.variables or {}).get("_is_rollback"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Cannot rollback a rollback job",
+            )
+
+    pushed_config = orig_res.rendered_config if (orig_res and orig_res.rendered_config) else ""
 
     try:
-        rollback_commands = _build_rollback_commands(backup.config_text, device.vendor, pushed_config)
+        rollback_commands, skipped_lines = _build_rollback_commands(backup.config_text, device.vendor, pushed_config)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    preview_hash = hashlib.sha256(f"{backup.id}:{device.id}:{rollback_commands}".encode()).hexdigest()
+
+    # Drift detection: compare latest snapshot vs post_change snapshot of the job (ignoring volatile lines)
+    latest_snap = await db.scalar(
+        select(ConfigBackup).where(ConfigBackup.device_id == device.id).order_by(ConfigBackup.created_at.desc()).limit(1)
+    )
+    post_snap = None
+    if orig_res and orig_res.job_id:
+        post_snap = await db.scalar(
+            select(ConfigBackup)
+            .where(ConfigBackup.device_id == device.id, ConfigBackup.job_id == orig_res.job_id, ConfigBackup.backup_type == "post_change")
+            .limit(1)
+        )
+    drift_warning = None
+    if latest_snap and post_snap and _strip_volatile_lines(latest_snap.config_text) != _strip_volatile_lines(post_snap.config_text):
+        drift_warning = "Configuration drift detected since post-change snapshot; review rollback commands carefully."
+
+    diff = TemplateEngine.generate_diff(
+        baseline_config=latest_snap.config_text if latest_snap else backup.config_text,
+        candidate_config=rollback_commands + "\n",
+        from_file=f"{device.hostname} (current)",
+        to_file=f"{device.hostname} (rollback)",
+    )
+
+    if not (payload and payload.confirm):
+        return ConfigRollbackResponse(
+            mode="preview",
+            message=f"Rollback preview generated for {device.hostname} (backup #{backup.id})",
+            target_device_id=device.id,
+            backup_id=backup.id,
+            commands=rollback_commands,
+            diff=diff,
+            drift_warning=drift_warning,
+            skipped_lines=[SkippedRollbackLine(**s) for s in skipped_lines],
+            preview_hash=preview_hash,
+        )
+
+    if not payload.preview_hash or payload.preview_hash != preview_hash:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Rollback confirmation failed: preview_hash is missing or does not match",
+        )
 
     job_uuid = str(uuid.uuid4())
     rollback_job = ConfigJob(
@@ -534,17 +672,23 @@ async def rollback_from_backup(
         action="config_job.rollback",
         target_type="device",
         target_id=device.id,
-        details={"backup_id": backup.id, "rollback_job_id": job_uuid},
+        details={"backup_id": backup.id, "rollback_job_id": job_uuid, "preview_hash": preview_hash},
     )
     await db.commit()
 
     execute_config_job_task.delay(job_uuid, [device.id])
 
     return ConfigRollbackResponse(
+        mode="executed",
         message=f"Rollback job dispatched for {device.hostname} restoring backup #{backup.id}",
         rollback_job_id=job_uuid,
         target_device_id=device.id,
         backup_id=backup.id,
+        commands=rollback_commands,
+        diff=diff,
+        drift_warning=drift_warning,
+        skipped_lines=[SkippedRollbackLine(**s) for s in skipped_lines],
+        preview_hash=preview_hash,
     )
 
 

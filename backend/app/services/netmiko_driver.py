@@ -336,6 +336,16 @@ class NetmikoDriver:
         error_msg = None
 
         try:
+            # Refuse Junos pushes until a full commit/rollback flow exists (Phase 3 #5)
+            if (getattr(device, "vendor", "") or "").lower().strip() in ("juniper_junos", "juniper"):
+                return {
+                    "status": "failed",
+                    "output_log": "",
+                    "duration_ms": int((time.perf_counter() - start_time) * 1000),
+                    "pre_change_backup": "",
+                    "error": "Push to juniper_junos is unsupported until a full commit/rollback flow is implemented",
+                }
+
             # 1. Format & validate commands list against guardrails
             commands_list = validate_commands(config_commands)
 
@@ -423,6 +433,13 @@ class NetmikoDriver:
                 except Exception as save_exc:
                     output_log += f"\n[Save Config Warning]: {save_exc}"
 
+                # Capture post-change snapshot in the same SSH session (Phase 3 #2)
+                post_change_backup = ""
+                try:
+                    post_change_backup = net_connect.send_command(backup_cmd).strip()
+                except Exception as post_exc:
+                    logger.warning(f"Could not take post-change backup for {device.hostname}: {post_exc}")
+
             duration_ms = int((time.perf_counter() - start_time) * 1000)
             logger.info(f"Successfully pushed config to {device.hostname} in {duration_ms}ms")
 
@@ -431,6 +448,7 @@ class NetmikoDriver:
                 "output_log": output_log,
                 "duration_ms": duration_ms,
                 "pre_change_backup": pre_change_backup,
+                "post_change_backup": post_change_backup,
                 "error": None,
             }
 

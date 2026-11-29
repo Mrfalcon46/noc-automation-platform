@@ -291,14 +291,29 @@ export const ConfigWizardPage = () => {
     }, 1500);
   };
 
-  // 1-Click Rollback Handler
+  // 1-Click Rollback Handler (Admin-only, preview-first with hash verification)
   const handleRollback = async (backupId) => {
     if (!backupId) return;
-    if (!window.confirm('Restore switch to this pre-change configuration backup?')) return;
     setRollbackLoading(true);
-    setIsExecuting(true);
     try {
-      const res = await configJobsApi.rollback(backupId);
+      const previewRes = await configJobsApi.rollback(backupId, { confirm: false });
+      const prev = previewRes.data || {};
+      const skippedText = (prev.skipped_lines || []).length
+        ? `\n\nSkipped non-reversible lines:\n${prev.skipped_lines.map((s) => `- ${s.line}: ${s.reason}`).join('\n')}`
+        : '';
+      const driftText = prev.drift_warning ? `\n\nWARNING: ${prev.drift_warning}` : '';
+      const confirmed = window.confirm(
+        `Rollback commands to execute:\n\n${prev.commands || '(none)'}${skippedText}${driftText}\n\nConfirm rollback?`
+      );
+      if (!confirmed) {
+        setRollbackLoading(false);
+        return;
+      }
+      setIsExecuting(true);
+      const res = await configJobsApi.rollback(backupId, {
+        confirm: true,
+        preview_hash: prev.preview_hash,
+      });
       if (res.data?.rollback_job_id) {
         const pollRes = await configJobsApi.get(res.data.rollback_job_id);
         setActiveJob(pollRes.data);
@@ -523,7 +538,7 @@ export const ConfigWizardPage = () => {
                             >
                               {isExpanded ? 'Hide Log' : 'View Log'}
                             </button>
-                            {firstBackupId && (
+                            {isAdmin && firstBackupId && (
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
@@ -1424,7 +1439,7 @@ export const ConfigWizardPage = () => {
                           <span style={{ fontSize: '0.8rem', color: 'var(--status-critical)' }}>— {res.error_message}</span>
                         )}
                       </div>
-                      {res.backup_id && (
+                      {isAdmin && res.backup_id && (
                         <button
                           type="button"
                           className="btn btn-secondary"
