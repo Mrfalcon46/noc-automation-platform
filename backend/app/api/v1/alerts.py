@@ -1,21 +1,25 @@
 """
 Alerts REST API Endpoints.
 
-  GET  /api/v1/alerts                → List alerts with filtering and pagination
-  GET  /api/v1/alerts/stats/summary  → Summary metrics (counts by severity/status)
-  GET  /api/v1/alerts/{alert_id}     → Get single alert with state history
-  POST /api/v1/alerts/{alert_id}/ack → Acknowledge an active alert
+  GET  /api/v1/alerts                  → List alerts with filtering and pagination
+  GET  /api/v1/alerts/stats/summary    → Summary metrics (counts by severity/status)
+  POST /api/v1/alerts/sync             → Trigger immediate LibreNMS alert poll
+  POST /api/v1/alerts/webhook/librenms → Instant LibreNMS Alert Transport webhook
+  GET  /api/v1/alerts/{alert_id}       → Get single alert with state history
+  POST /api/v1/alerts/{alert_id}/ack   → Acknowledge an active alert
 """
 
+import hmac
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
+from app.config import get_settings
 from app.models.alert import Alert, AlertHistory
 from app.models.user import User, UserRole
 from app.schemas.alert import (
@@ -23,6 +27,7 @@ from app.schemas.alert import (
     AlertResponse,
 )
 from app.services.librenms import LibreNMSClient
+from app.tasks.alert_tasks import poll_alerts_task
 
 router = APIRouter()
 
@@ -89,6 +94,42 @@ async def list_alerts(
     result = await db.execute(query)
     alerts = result.scalars().all()
     return alerts
+
+
+@router.post("/sync", status_code=status.HTTP_202_ACCEPTED)
+async def trigger_alert_sync(
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Queue an immediate LibreNMS alert poll outside the Beat schedule."""
+    task = poll_alerts_task.delay()
+    return {"status": "queued", "task_id": task.id}
+
+
+@router.post("/webhook/librenms", status_code=status.HTTP_202_ACCEPTED)
+async def librenms_alert_webhook(
+    x_webhook_secret: Annotated[str | None, Header(alias="X-Webhook-Secret")] = None,
+    secret: str | None = Query(None, description="Optional webhook secret query parameter"),
+):
+    """
+    Instant webhook receiver for LibreNMS API Alert Transports.
+    Verifies LIBRENMS_WEBHOOK_SECRET and immediately queues poll_alerts_task.
+    """
+    expected_secret = get_settings().LIBRENMS_WEBHOOK_SECRET
+    if not expected_secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="LibreNMS webhook secret is not configured",
+        )
+
+    provided_secret = x_webhook_secret or secret or ""
+    if not hmac.compare_digest(provided_secret, expected_secret):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid webhook secret",
+        )
+
+    task = poll_alerts_task.delay()
+    return {"status": "queued", "task_id": task.id}
 
 
 @router.get("/{alert_id}", response_model=AlertResponse)

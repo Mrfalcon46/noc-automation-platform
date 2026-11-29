@@ -57,6 +57,7 @@ export const authApi = {
 export const alertsApi = {
   list: (params) => api.get('/alerts', { params }),
   summary: () => api.get('/alerts/stats/summary'),
+  sync: () => api.post('/alerts/sync'),
   acknowledge: (id, note) => api.post(`/alerts/${id}/ack`, { comment: note }),
 };
 

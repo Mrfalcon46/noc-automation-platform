@@ -18,7 +18,7 @@ export const TopBar = ({ isSidebarCollapsed = false }) => {
     };
 
     fetchTopStats();
-    const interval = setInterval(fetchTopStats, 20000);
+    const interval = setInterval(fetchTopStats, 10000);
     return () => clearInterval(interval);
   }, []);
 

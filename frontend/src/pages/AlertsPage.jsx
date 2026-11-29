@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { alertsApi, ticketsApi } from '../api/client';
 import { AlertBadge } from '../components/AlertBadge';
 import { Modal } from '../components/Modal';
@@ -28,27 +28,55 @@ export const AlertsPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const toast = useToast();
   const navigate = useNavigate();
+  const knownActiveIdsRef = useRef(null);
 
-  const fetchAlerts = async (showToast = false) => {
-    setLoading(true);
+  const fetchAlerts = useCallback(async (showToast = false, silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
+      if (showToast) {
+        await alertsApi.sync().catch(() => null);
+      }
       const res = await alertsApi.list();
       const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
+      const activeAlerts = list.filter((a) => a.status === 'active');
+      const nextActiveIds = new Set(activeAlerts.map((a) => a.id));
+
+      if (knownActiveIdsRef.current !== null) {
+        const newAlerts = activeAlerts.filter((a) => !knownActiveIdsRef.current.has(a.id));
+        if (newAlerts.length === 1) {
+          const item = newAlerts[0];
+          toast.error(`New Alert: ${item.rule_name || 'Network Alert'} (${item.device_hostname || 'Device'})`);
+        } else if (newAlerts.length > 1) {
+          toast.error(`${newAlerts.length} new active network alerts detected`);
+        }
+      }
+      knownActiveIdsRef.current = nextActiveIds;
+
       setAlerts(list);
       if (showToast) {
         toast.success(`Loaded ${list.length} network alerts`);
       }
     } catch (err) {
       console.error('Failed to load alerts', err);
-      toast.error('Failed to load alerts from LibreNMS');
+      if (!silent) {
+        toast.error('Failed to load alerts from LibreNMS');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
-  };
+  }, [toast]);
 
   useEffect(() => {
-    fetchAlerts(false);
-  }, []);
+    fetchAlerts(false, false);
+    const interval = setInterval(() => {
+      fetchAlerts(false, true);
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [fetchAlerts]);
 
   const handleAckSubmit = async () => {
     setSubmitting(true);

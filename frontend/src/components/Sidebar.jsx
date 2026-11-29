@@ -38,7 +38,7 @@ export const Sidebar = ({ isCollapsed = false, onToggleCollapse }) => {
     };
 
     fetchCounters();
-    const interval = setInterval(fetchCounters, 30000);
+    const interval = setInterval(fetchCounters, 10000);
     return () => clearInterval(interval);
   }, []);
 

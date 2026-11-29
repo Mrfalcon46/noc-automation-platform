@@ -95,7 +95,8 @@ class Settings(BaseSettings):
     # ── LibreNMS Integration ─────────────────────────────────────
     LIBRENMS_URL: str = ""
     LIBRENMS_TOKEN: str = ""
-    ALERT_POLL_INTERVAL_SECONDS: int = 60
+    LIBRENMS_WEBHOOK_SECRET: str = ""
+    ALERT_POLL_INTERVAL_SECONDS: int = 15
     DEVICE_SYNC_INTERVAL_SECONDS: int = 300
 
     # ── Incident Notifications (SMTP Email) ──────────────────────

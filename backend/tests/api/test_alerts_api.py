@@ -82,3 +82,71 @@ async def test_acknowledge_alert_endpoint(
     ack_data = ack_res.json()
     assert ack_data["status"] == "acknowledged"
     assert ack_data["acknowledged_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_librenms_webhook_requires_configured_and_valid_secret(
+    async_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import app.api.v1.alerts as alerts_module
+
+    delay_mock = MagicMock(return_value=SimpleNamespace(id="task-webhook-1"))
+    monkeypatch.setattr(alerts_module.poll_alerts_task, "delay", delay_mock)
+
+    # Unconfigured secret -> 503
+    monkeypatch.setattr(alerts_module, "get_settings", lambda: SimpleNamespace(LIBRENMS_WEBHOOK_SECRET=""))
+    res_unconfigured = await async_client.post("/api/v1/alerts/webhook/librenms")
+    assert res_unconfigured.status_code == 503
+
+    # Wrong secret -> 403
+    monkeypatch.setattr(
+        alerts_module,
+        "get_settings",
+        lambda: SimpleNamespace(LIBRENMS_WEBHOOK_SECRET="super-secret-token"),
+    )
+    res_bad = await async_client.post(
+        "/api/v1/alerts/webhook/librenms",
+        headers={"X-Webhook-Secret": "wrong-token"},
+    )
+    assert res_bad.status_code == 403
+    delay_mock.assert_not_called()
+
+    # Valid header secret -> 202 and queues poll task
+    res_ok_header = await async_client.post(
+        "/api/v1/alerts/webhook/librenms",
+        headers={"X-Webhook-Secret": "super-secret-token"},
+    )
+    assert res_ok_header.status_code == 202
+    assert res_ok_header.json() == {"status": "queued", "task_id": "task-webhook-1"}
+    assert delay_mock.call_count == 1
+
+    # Valid query param secret -> 202 and queues poll task
+    res_ok_query = await async_client.post(
+        "/api/v1/alerts/webhook/librenms?secret=super-secret-token",
+    )
+    assert res_ok_query.status_code == 202
+    assert delay_mock.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_manual_alert_sync_endpoint(
+    async_client: AsyncClient,
+    auth_headers: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import app.api.v1.alerts as alerts_module
+
+    delay_mock = MagicMock(return_value=SimpleNamespace(id="task-sync-1"))
+    monkeypatch.setattr(alerts_module.poll_alerts_task, "delay", delay_mock)
+
+    res = await async_client.post("/api/v1/alerts/sync", headers=auth_headers)
+    assert res.status_code == 202
+    assert res.json() == {"status": "queued", "task_id": "task-sync-1"}
+    delay_mock.assert_called_once()
