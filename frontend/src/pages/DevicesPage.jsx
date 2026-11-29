@@ -632,9 +632,9 @@ export const DevicesPage = () => {
                           Approve Review
                         </button>
                       )}
-                      {isAdmin && d.ssh_host_key_status !== 'approved' && (
+                      {isAdmin && (
                         <button className="btn btn-secondary btn-sm" onClick={() => handleScanHostKey(d)}>
-                          Scan Key
+                          {d.ssh_host_key_status === 'approved' ? 'Replace Key' : 'Scan Key'}
                         </button>
                       )}
                       {isAdmin && d.ssh_host_key_pending_fingerprint && (

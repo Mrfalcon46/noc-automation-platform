@@ -12,6 +12,7 @@ Implements:
 import base64
 import hashlib
 import re
+import socket
 import time
 from typing import Any
 
@@ -107,12 +108,20 @@ def compute_ssh_fingerprint(key: paramiko.PKey) -> str:
 def scan_ssh_host_key(host: str, port: int = 22, vendor: str = "", timeout: int = 10) -> tuple[str, str]:
     """
     Connect to SSH server with NO credentials solely to retrieve its host key
-    and return (key_type, 'SHA256:...').
+    and return (key_type, 'SHA256:...'). Used for admin host-key enrollment.
     """
-    transport = paramiko.Transport((host, port))
+    sock = socket.create_connection((host, port), timeout=timeout)
+    sock.settimeout(timeout)
+    disabled_algos = None
+    if (vendor or "").lower().strip() in LEGACY_SSH_VENDORS:
+        disabled_algos = {
+            "pubkeys": ["rsa-sha2-256", "rsa-sha2-512"],
+            "kex": [],
+            "keys": [],
+        }
+    transport = paramiko.Transport(sock, disabled_algorithms=disabled_algos)
     try:
         transport.banner_timeout = timeout
-        transport.connect_timeout = timeout
         transport.start_client(timeout=timeout)
         key = transport.get_remote_server_key()
         if not key:
@@ -120,6 +129,40 @@ def scan_ssh_host_key(host: str, port: int = 22, vendor: str = "", timeout: int 
         return key.get_name(), compute_ssh_fingerprint(key)
     finally:
         transport.close()
+        sock.close()
+
+
+class PinnedHostKeyPolicy(paramiko.MissingHostKeyPolicy):
+    """Enforce SSH host key pinning on the same Paramiko connection before authentication."""
+
+    def __init__(self, expected_fingerprint: str | None, device_label: str, report_only: bool = False):
+        self.expected_fingerprint = expected_fingerprint
+        self.device_label = device_label
+        self.report_only = report_only
+        self.presented_key: tuple[str, str] | None = None
+
+    def missing_host_key(self, client, hostname, key):
+        key_type = key.get_name()
+        fp = compute_ssh_fingerprint(key)
+        self.presented_key = (key_type, fp)
+        if not self.expected_fingerprint:
+            msg = (
+                f"SSH host key for {self.device_label} is not approved "
+                f"(presented {key_type} {fp}). Admin approval required."
+            )
+            if self.report_only:
+                logger.warning(f"[REPORT-ONLY] {msg}")
+                return
+            raise paramiko.SSHException(msg)
+        if fp != self.expected_fingerprint:
+            msg = (
+                f"SSH host key mismatch for {self.device_label}! "
+                f"Expected {self.expected_fingerprint}, got {fp}. Connection refused."
+            )
+            if self.report_only:
+                logger.warning(f"[REPORT-ONLY] {msg}")
+                return
+            raise paramiko.SSHException(msg)
 
 
 class NetmikoDriver:
@@ -180,49 +223,52 @@ class NetmikoDriver:
 
         return params
 
-    def verify_host_key(self, device: Device, ssh_port: int = 22) -> tuple[bool, str | None, tuple[str, str] | None]:
-        """
-        Strict SSH host-key verification before sending credentials (H2 / N1d, no TOFU).
-        Returns: (allowed, error_message, pending_key_tuple_or_None)
-        """
+    @staticmethod
+    def _open_pinned_connection(
+        device: Device,
+        params: dict[str, Any],
+    ) -> tuple[Any, PinnedHostKeyPolicy | None]:
+        """Open a Netmiko connection with PinnedHostKeyPolicy enforced on the same connection before auth."""
         settings = get_settings()
         if not settings.SSH_VERIFY_HOST_KEYS:
-            logger.warning(f"SSH_VERIFY_HOST_KEYS is disabled! Skipping host key check for {device.hostname} ({device.ip_address}).")
-            return True, None, None
+            logger.warning(
+                f"SSH_VERIFY_HOST_KEYS is disabled! Skipping host key check for {device.hostname} ({device.ip_address})."
+            )
+            return ConnectHandler(**params), None
 
         report_only = (settings.SSH_HOST_KEY_MODE or "enforce").lower() == "report_only"
+        approved_fp = (
+            getattr(device, "ssh_host_key_fingerprint", None)
+            if getattr(device, "ssh_host_key_status", "unverified") == "approved"
+            else None
+        )
+        policy = PinnedHostKeyPolicy(
+            expected_fingerprint=approved_fp,
+            device_label=f"{device.hostname} ({device.ip_address})",
+            report_only=report_only,
+        )
+        conn_params = {
+            **params,
+            "auto_connect": False,
+            "system_host_keys": False,
+            "alt_host_keys": False,
+        }
+        net_connect = ConnectHandler(**conn_params)
+        net_connect.key_policy = policy
         try:
-            key_type, fingerprint = scan_ssh_host_key(device.ip_address, port=ssh_port, vendor=device.vendor)
-        except Exception as exc:
-            msg = f"SSH host key scan failed for {device.hostname} ({device.ip_address}): {exc}"
-            if report_only:
-                logger.warning(f"[REPORT-ONLY] {msg}")
-                return True, None, None
-            return False, msg, None
-
-        approved_fp = getattr(device, "ssh_host_key_fingerprint", None)
-        status = getattr(device, "ssh_host_key_status", "unverified")
-        if status != "approved" or not approved_fp:
-            msg = (
-                f"SSH host key for {device.hostname} ({device.ip_address}) is not approved "
-                f"(presented {key_type} {fingerprint}). Admin approval required."
+            net_connect._open()
+        except paramiko.SSHException as exc:
+            exc._presented_host_key = policy.presented_key  # type: ignore[attr-defined]
+            raise
+        if not report_only and not approved_fp and policy.presented_key is None:
+            try:
+                net_connect.disconnect()
+            except Exception:
+                pass
+            raise paramiko.SSHException(
+                f"SSH host key for {device.hostname} ({device.ip_address}) is not approved. Admin approval required."
             )
-            if report_only:
-                logger.warning(f"[REPORT-ONLY] {msg}")
-                return True, None, (key_type, fingerprint)
-            return False, msg, (key_type, fingerprint)
-
-        if fingerprint != approved_fp:
-            msg = (
-                f"SSH host key mismatch for {device.hostname} ({device.ip_address})! "
-                f"Expected {approved_fp}, got {fingerprint}. Connection refused."
-            )
-            if report_only:
-                logger.warning(f"[REPORT-ONLY] {msg}")
-                return True, None, None
-            return False, msg, None
-
-        return True, None, None
+        return net_connect, policy
 
     def backup_running_config(
         self,
@@ -234,18 +280,19 @@ class NetmikoDriver:
         Contract C10: Snapshot is returned to be saved directly in PostgreSQL `config_text`.
         """
         params = self.build_connection_params(device, credential)
-        allowed, hk_err, _ = self.verify_host_key(device, ssh_port=params.get("port", 22))
-        if not allowed:
-            raise PermissionError(hk_err or "SSH host key verification failed")
         cmd = RUNNING_CONFIG_COMMANDS.get(device.vendor, "show running-config")
 
         logger.info(f"Retrieving running-config from {device.hostname} ({device.ip_address}) using '{cmd}'")
         try:
-            with ConnectHandler(**params) as net_connect:
+            net_connect, _ = self._open_pinned_connection(device, params)
+            with net_connect:
                 if params.get("secret"):
                     net_connect.enable()
                 config_text = net_connect.send_command(cmd)
                 return config_text.strip()
+        except paramiko.SSHException as exc:
+            logger.error(f"SSH host key verification failed on {device.hostname}: {exc}")
+            raise PermissionError(str(exc)) from exc
         except NetmikoAuthenticationException as exc:
             logger.error(f"Authentication failed on {device.hostname}: {exc}")
             raise PermissionError(f"SSH authentication failed for device {device.hostname}") from exc
@@ -321,23 +368,28 @@ class NetmikoDriver:
                     "error": None,
                 }
 
-            # 2. Validate credentials & host key BEFORE opening an authenticated SSH session
+            # 2. Validate credentials & open SSH connection with PinnedHostKeyPolicy enforced before auth
             params = self.build_connection_params(device, credential)
-            allowed, hk_err, pending_hk = self.verify_host_key(device, ssh_port=params.get("port", 22))
-            if not allowed:
+            backup_cmd = RUNNING_CONFIG_COMMANDS.get(device.vendor, "show running-config")
+            logger.info(f"Connecting to {device.hostname} (single SSH session: backup + {len(commands_list)} commands)...")
+
+            try:
+                net_connect, _ = self._open_pinned_connection(device, params)
+            except paramiko.SSHException as hk_exc:
                 return {
                     "status": "failed",
                     "output_log": "",
                     "duration_ms": int((time.perf_counter() - start_time) * 1000),
                     "pre_change_backup": "",
-                    "error": hk_err or "SSH host key verification failed",
-                    "pending_host_key": pending_hk,
+                    "error": str(hk_exc),
+                    "pending_host_key": (
+                        getattr(hk_exc, "_presented_host_key", None)
+                        if getattr(device, "ssh_host_key_status", "unverified") != "approved"
+                        else None
+                    ),
                 }
 
-            backup_cmd = RUNNING_CONFIG_COMMANDS.get(device.vendor, "show running-config")
-            logger.info(f"Connecting to {device.hostname} (single SSH session: backup + {len(commands_list)} commands)...")
-
-            with ConnectHandler(**params) as net_connect:
+            with net_connect:
                 if params.get("secret"):
                     net_connect.enable()
 

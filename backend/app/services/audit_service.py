@@ -20,23 +20,43 @@ _FORBIDDEN_DETAIL_KEYS = {
     "secret",
     "token",
     "api_token",
+    "api_key",
+    "community",
+    "passphrase",
+    "authorization",
     "hashed_password",
     "private_key",
 }
 
 
+def _is_forbidden_key(key: Any) -> bool:
+    k = str(key).lower()
+    return (
+        k in _FORBIDDEN_DETAIL_KEYS
+        or "password" in k
+        or "secret" in k
+        or "passphrase" in k
+        or "api_key" in k
+    )
+
+
+def _sanitize_value(val: Any) -> Any:
+    if isinstance(val, dict):
+        return sanitize_audit_details(val)
+    if isinstance(val, list):
+        return [_sanitize_value(item) for item in val]
+    return val
+
+
 def sanitize_audit_details(details: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Strip any secret-bearing keys recursively before writing to audit_logs."""
+    """Strip any secret-bearing keys recursively (including inside lists) before writing to audit_logs."""
     if details is None:
         return None
     cleaned: dict[str, Any] = {}
     for k, v in details.items():
-        if str(k).lower() in _FORBIDDEN_DETAIL_KEYS or "password" in str(k).lower() or "secret" in str(k).lower():
+        if _is_forbidden_key(k):
             continue
-        if isinstance(v, dict):
-            cleaned[k] = sanitize_audit_details(v)
-        else:
-            cleaned[k] = v
+        cleaned[k] = _sanitize_value(v)
     return cleaned
 
 

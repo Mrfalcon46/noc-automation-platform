@@ -119,17 +119,51 @@ class TemplateEngine:
             line.strip() for line in text.splitlines() if line.strip()
         )
 
+    @staticmethod
+    def _validate_var_value(key_path: str, val: Any) -> None:
+        """Recursively validate template variable values (str/int/float/bool leaves, no control chars)."""
+        if isinstance(val, dict):
+            for sub_k, sub_v in val.items():
+                sub_k_str = str(sub_k)
+                if sub_k_str.startswith("_"):
+                    raise ValueError(f"Reserved template variable '{key_path}.{sub_k_str}' starting with '_' is not allowed")
+                if any(ord(ch) < 32 or ord(ch) == 127 for ch in sub_k_str):
+                    raise ValueError(f"Template variable key '{key_path}.{sub_k_str}' contains disallowed control characters")
+                TemplateEngine._validate_var_value(f"{key_path}.{sub_k_str}", sub_v)
+            return
+        if isinstance(val, list):
+            for idx, item in enumerate(val):
+                TemplateEngine._validate_var_value(f"{key_path}[{idx}]", item)
+            return
+        if isinstance(val, (bool, int, float)):
+            return
+        if isinstance(val, str):
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in val):
+                raise ValueError(f"Template variable '{key_path}' contains disallowed newline or control characters")
+            return
+        raise ValueError(
+            f"Template variable '{key_path}' has unsupported type '{type(val).__name__}'; "
+            "only str, int, float, bool, list, and dict are allowed"
+        )
+
+    @classmethod
+    def validate_variables_recursive(cls, variables: dict[str, Any] | None) -> None:
+        """Validate all keys and nested values in a template variables dictionary."""
+        for k, val in (variables or {}).items():
+            k_str = str(k)
+            if k_str.startswith("_"):
+                raise ValueError(f"Reserved template variable '{k_str}' starting with '_' is not allowed")
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in k_str):
+                raise ValueError(f"Template variable key '{k_str}' contains disallowed control characters")
+            cls._validate_var_value(k_str, val)
+
     def render(self, template_content: str, variables: dict[str, Any] | None = None) -> str:
         """
         Render a Jinja2 template string using the supplied variables dictionary.
         Raises ValueError with descriptive context if undefined variables or syntax errors occur.
         """
         variables = variables or {}
-        for k, val in variables.items():
-            if str(k).startswith("_"):
-                raise ValueError(f"Reserved template variable '{k}' starting with '_' is not allowed")
-            if isinstance(val, str) and any(ord(ch) < 32 or ord(ch) == 127 for ch in val):
-                raise ValueError(f"Template variable '{k}' contains disallowed newline or control characters")
+        self.validate_variables_recursive(variables)
         try:
             template = self.env.from_string(template_content)
             rendered = template.render(**variables)
@@ -309,7 +343,8 @@ def render_guided_commands(vendor: str, feature: str, params: dict[str, Any]) ->
                 if mode == "access":
                     lines.extend([" port link-type access", f" port default vlan {vlan_id}"])
                 else:
-                    lines.extend([" port link-type trunk", f" port trunk allow-pass vlan {allowed_vlans.replace(',', ' ')}"])
+                    huawei_vlans = re.sub(r"(\d+)-(\d+)", r"\1 to \2", allowed_vlans.replace(",", " "))
+                    lines.extend([" port link-type trunk", f" port trunk allow-pass vlan {huawei_vlans}"])
                 lines.extend([" undo shutdown", " quit"])
             return "\n".join(lines)
         lines = [f"vlan {vlan_id}", f" name {name}", "exit"]

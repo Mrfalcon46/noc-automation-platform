@@ -5,7 +5,6 @@ Executed by isolated Celery Config Workers.
 Uses synchronous SessionLocal for thread safety (Contract C2).
 """
 
-import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -15,13 +14,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from app.core.database import SessionLocal
+from app.core.json_utils import safe_json_loads
 from app.core.logging import get_logger
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
 from app.models.device import Credential, Device
 from app.models.setting import AppSetting
+from app.schemas.config_job import validate_guided_params
 from app.services.device_sync import is_ip_in_cidrs
 from app.services.netmiko_driver import NetmikoDriver
-from app.services.template_engine import TemplateEngine, render_guided_commands
+from app.services.template_engine import TemplateEngine, render_guided_commands, verify_interface_exists_in_backup
 
 logger = get_logger("tasks.config")
 
@@ -140,10 +141,13 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
             cidr_setting = db.execute(
                 select(AppSetting).where(AppSetting.key == "default_cred_eligible_cidrs")
             ).scalar_one_or_none()
-            eligible_cidrs: list[str] = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
+            eligible_cidrs: list[str] = safe_json_loads(
+                cidr_setting.value if cidr_setting else None, [], context="default_cred_eligible_cidrs"
+            )
 
             guided_feature = job.variables.get("_guided_feature") if job.variables else None
             guided_params = job.variables.get("_guided_params") if job.variables else None
+            skip_interface_check = bool(job.variables.get("_skip_interface_check", False)) if job.variables else False
 
             # Prepare detached thread-safe snapshots (workers never touch SQLAlchemy ORM/db)
             work_items = []
@@ -151,6 +155,22 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                 device = device_map.get(dev_id)
                 if not device:
                     logger.warning(f"Device ID {dev_id} not found, skipping")
+                    job.failed_count += 1
+                    db.commit()
+                    continue
+
+                if getattr(device, "review_state", "approved") == "needs_review":
+                    logger.warning(f"Device {device.hostname} is flagged 'needs_review'; refusing config push")
+                    db.add(ConfigResult(
+                        job_id=job.id,
+                        device_id=device.id,
+                        status="failed",
+                        rendered_config="",
+                        output_log="",
+                        error_message="Device is flagged 'needs_review' and requires admin approval before configuration changes",
+                        execution_duration_ms=0,
+                        executed_at=datetime.now(timezone.utc),
+                    ))
                     job.failed_count += 1
                     db.commit()
                     continue
@@ -169,6 +189,24 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                         rendered_config="",
                         output_log="",
                         error_message="No SSH credential assigned and device is not eligible for default fallback",
+                        execution_duration_ms=0,
+                        executed_at=datetime.now(timezone.utc),
+                    ))
+                    job.failed_count += 1
+                    db.commit()
+                    continue
+
+                allowed_vendors = getattr(credential, "allowed_vendors", None) or []
+                if allowed_vendors and (device.vendor or "").lower() not in [str(v).lower() for v in allowed_vendors]:
+                    err = f"Credential '{credential.name}' is not allowed for vendor '{device.vendor}'"
+                    logger.warning(f"{device.hostname}: {err}")
+                    db.add(ConfigResult(
+                        job_id=job.id,
+                        device_id=device.id,
+                        status="failed",
+                        rendered_config="",
+                        output_log="",
+                        error_message=err,
                         execution_duration_ms=0,
                         executed_at=datetime.now(timezone.utc),
                     ))
@@ -197,7 +235,21 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                         continue
                 elif guided_feature and guided_params is not None:
                     try:
+                        validated_model = validate_guided_params(guided_feature, guided_params)
                         rendered_config = render_guided_commands(device.vendor, guided_feature, guided_params)
+                        target_iface = getattr(validated_model, "port", None) or getattr(validated_model, "interface_name", None)
+                        if target_iface and not skip_interface_check:
+                            latest_bk = db.execute(
+                                select(ConfigBackup)
+                                .where(ConfigBackup.device_id == device.id)
+                                .order_by(ConfigBackup.created_at.desc())
+                                .limit(1)
+                            ).scalar_one_or_none()
+                            if not latest_bk:
+                                raise ValueError(
+                                    f"Device '{device.hostname}' has no configuration backup to verify interface '{target_iface}'"
+                                )
+                            verify_interface_exists_in_backup(target_iface, latest_bk.config_text)
                     except Exception as exc:
                         logger.error(f"Guided command validation/rendering failed for {device.hostname}: {exc}")
                         db.add(ConfigResult(

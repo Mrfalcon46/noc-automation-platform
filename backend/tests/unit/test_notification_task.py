@@ -42,6 +42,7 @@ def test_dispatch_incident_notification_success(memory_db):
 
     with (
         patch("app.tasks.notification_tasks.SessionLocal", SessionClass),
+        patch("app.services.meta_whatsapp.MetaWhatsAppClient.is_configured", False),
         patch("app.services.email_service.EmailService.sync_send_ticket_email_alert", return_value={"status": "sent"}),
     ):
         result = dispatch_incident_notification.apply(args=[ticket.id]).get()

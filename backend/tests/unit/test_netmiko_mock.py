@@ -29,14 +29,14 @@ def test_push_configuration_with_mocked_ssh():
     mock_connect_instance.send_config_set.return_value = "vlan 500\nname SECURE_MGMT\n"
     mock_connect_instance.save_config.return_value = "[OK] Configuration saved."
 
-    # Mock ConnectHandler context manager, host key scan, and Redis lock
+    # Mock ConnectHandler context manager and Redis lock
     with (
         patch("app.services.netmiko_driver.ConnectHandler") as mock_connect,
-        patch("app.services.netmiko_driver.scan_ssh_host_key", return_value=("ssh-rsa", "SHA256:labkey")),
         patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
         patch("app.services.netmiko_driver.sync_release_device_lock") as mock_release,
     ):
-        mock_connect.return_value.__enter__.return_value = mock_connect_instance
+        mock_connect.return_value = mock_connect_instance
+        mock_connect_instance.__enter__.return_value = mock_connect_instance
 
         result = driver.push_configuration(
             device=device,
@@ -85,11 +85,11 @@ def test_push_configuration_fails_on_cli_syntax_error():
 
     with (
         patch("app.services.netmiko_driver.ConnectHandler") as mock_connect,
-        patch("app.services.netmiko_driver.scan_ssh_host_key", return_value=("ssh-rsa", "SHA256:labkey")),
         patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
         patch("app.services.netmiko_driver.sync_release_device_lock"),
     ):
-        mock_connect.return_value.__enter__.return_value = mock_connect_instance
+        mock_connect.return_value = mock_connect_instance
+        mock_connect_instance.__enter__.return_value = mock_connect_instance
 
         result = driver.push_configuration(
             device=device,

@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Conservative ASCII allowlists (using \Z to reject trailing newlines)
 _IDENT_RE = re.compile(r"^[A-Za-z0-9_.\-/:]+\Z")
@@ -85,6 +85,8 @@ class AclProtocolEnum(str, Enum):
 
 
 class GuidedVlanParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     vlan_id: int = Field(..., ge=1, le=4094)
     name: str = Field(..., min_length=1, max_length=64)
     port: str | None = Field(None, max_length=64)
@@ -112,14 +114,27 @@ class GuidedVlanParams(BaseModel):
     def check_allowed_vlans(cls, v: str | None) -> str | None:
         if v is None or v == "":
             return None
+        normalized: list[str] = []
         for part in v.split(","):
             p = part.strip()
-            if not p.isdigit() or not (1 <= int(p) <= 4094):
-                raise ValueError(f"Invalid VLAN ID '{p}' in allowed_vlans (must be 1-4094)")
-        return v
+            if "-" in p:
+                bounds = [b.strip() for b in p.split("-")]
+                if len(bounds) != 2 or not bounds[0].isdigit() or not bounds[1].isdigit():
+                    raise ValueError(f"Invalid VLAN range '{p}' in allowed_vlans")
+                start_v, end_v = int(bounds[0]), int(bounds[1])
+                if not (1 <= start_v <= end_v <= 4094):
+                    raise ValueError(f"Invalid VLAN range '{p}' in allowed_vlans (must be 1-4094 with start <= end)")
+                normalized.append(f"{start_v}-{end_v}")
+            else:
+                if not p.isdigit() or not (1 <= int(p) <= 4094):
+                    raise ValueError(f"Invalid VLAN ID '{p}' in allowed_vlans (must be 1-4094)")
+                normalized.append(str(int(p)))
+        return ",".join(normalized)
 
 
 class GuidedInterfaceParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     interface_name: str = Field(..., min_length=1, max_length=64)
     description: str = Field("", max_length=128)
     admin_state: AdminStateEnum = AdminStateEnum.NO_SHUTDOWN
@@ -139,6 +154,8 @@ class GuidedInterfaceParams(BaseModel):
 
 
 class GuidedRouteParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     destination: str
     netmask: str
     next_hop: str
@@ -149,10 +166,14 @@ class GuidedRouteParams(BaseModel):
     @classmethod
     def check_nh(cls, v: str) -> str:
         try:
-            ipaddress.IPv4Address(v.strip())
-            return v.strip()
+            addr = ipaddress.IPv4Address(v.strip())
         except ValueError as exc:
             raise ValueError(f"Invalid next_hop IPv4 address '{v}'") from exc
+        if addr.is_loopback or addr.is_multicast or addr.is_unspecified or int(addr) == 0xFFFFFFFF:
+            raise ValueError(
+                f"next_hop IPv4 address '{v}' cannot be loopback, multicast, unspecified, or broadcast"
+            )
+        return str(addr)
 
     @model_validator(mode="after")
     def check_network_and_default(self) -> "GuidedRouteParams":
@@ -160,12 +181,16 @@ class GuidedRouteParams(BaseModel):
             net = ipaddress.IPv4Network((self.destination.strip(), self.netmask.strip()), strict=True)
         except ValueError as exc:
             raise ValueError(f"Invalid route network/netmask (host bits must be zero): {exc}") from exc
-        if str(net) == "0.0.0.0/0" and not self.confirm_default_route:
-            raise ValueError("Default route 0.0.0.0/0 requires confirm_default_route=true")
+        if net.prefixlen < 8 and not self.confirm_default_route:
+            raise ValueError(
+                f"Route {net} has prefix shorter than /8 and requires confirm_default_route=true"
+            )
         return self
 
 
 class GuidedAclParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     acl_name: str = Field(..., min_length=1, max_length=64)
     action: AclActionEnum = AclActionEnum.PERMIT
     protocol: AclProtocolEnum = AclProtocolEnum.TCP
@@ -200,6 +225,8 @@ class GuidedAclParams(BaseModel):
 
 
 class GuidedServicesParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     ntp_primary: str = Field(..., min_length=1, max_length=253)
     ntp_secondary: str | None = Field(None, max_length=253)
     dns_primary: str | None = Field(None, max_length=64)
@@ -230,6 +257,8 @@ class GuidedServicesParams(BaseModel):
 
 
 class GuidedHostnameParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     hostname: str = Field(..., min_length=1, max_length=63)
     banner_motd: str = Field("", max_length=255)
 
@@ -349,6 +378,7 @@ class ConfigJobCreate(BaseModel):
     credential_id: int | None = None
     guided_feature: str | None = None
     guided_params: dict | None = None
+    skip_interface_check: bool = False
 
 
 class ConfigDiffPreviewRequest(BaseModel):
@@ -358,6 +388,7 @@ class ConfigDiffPreviewRequest(BaseModel):
     variables: dict = Field(default_factory=dict)
     guided_feature: str | None = None
     guided_params: dict | None = None
+    skip_interface_check: bool = False
 
 
 class ConfigDiffPreviewResponse(BaseModel):

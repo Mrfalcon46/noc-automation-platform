@@ -156,12 +156,39 @@ async def submit_config_job(
             )
 
     # Reject reserved internal variable keys starting with "_" (e.g. _credential_id, _stop_on_failure)
+    # and recursively validate template variable types and control characters
     user_vars = dict(payload.variables or {})
-    reserved_keys = [k for k in user_vars if str(k).startswith("_")]
-    if reserved_keys:
+    try:
+        TemplateEngine.validate_variables_recursive(user_vars)
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Reserved variable key(s) starting with '_' are not allowed: {', '.join(reserved_keys)}",
+            detail=str(exc),
+        ) from exc
+
+    # Admin-only skip_interface_check flag
+    if payload.skip_interface_check:
+        if current_user.role != UserRole.ADMIN:
+            await record_audit_log(
+                db,
+                actor=current_user,
+                action="config_job.skip_interface_check",
+                target_type="config_job",
+                outcome="denied",
+                details={"device_ids": payload.device_ids, "guided_feature": payload.guided_feature},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only administrators may skip interface existence checks",
+            )
+        await record_audit_log(
+            db,
+            actor=current_user,
+            action="config_job.skip_interface_check",
+            target_type="config_job",
+            outcome="success",
+            details={"device_ids": payload.device_ids, "guided_feature": payload.guided_feature},
         )
 
     # N1a: Only ADMIN may supply a per-job credential_id override
@@ -201,15 +228,19 @@ async def submit_config_job(
             target_iface = getattr(validated_model, "port", None) or getattr(validated_model, "interface_name", None)
             for dev in target_devs:
                 render_guided_commands(dev.vendor, payload.guided_feature, payload.guided_params or {})
-                if target_iface:
+                if target_iface and not payload.skip_interface_check:
                     latest_bk = await db.scalar(
                         select(ConfigBackup)
                         .where(ConfigBackup.device_id == dev.id)
                         .order_by(ConfigBackup.created_at.desc())
                         .limit(1)
                     )
-                    if latest_bk:
-                        verify_interface_exists_in_backup(target_iface, latest_bk.config_text)
+                    if not latest_bk:
+                        raise ValueError(
+                            f"Device '{dev.hostname}' has no configuration backup to verify interface '{target_iface}'. "
+                            "Run a backup first or have an admin pass skip_interface_check=true."
+                        )
+                    verify_interface_exists_in_backup(target_iface, latest_bk.config_text)
         except (ValidationError, ValueError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -217,6 +248,8 @@ async def submit_config_job(
             ) from exc
         merged_vars["_guided_feature"] = payload.guided_feature
         merged_vars["_guided_params"] = validated_model.model_dump(mode="json")
+        if payload.skip_interface_check:
+            merged_vars["_skip_interface_check"] = True
 
     job = ConfigJob(
         job_id=job_uuid,
@@ -487,17 +520,44 @@ async def preview_config_diff(
     """
     Generate unified visual diff between switch's latest baseline snapshot and candidate config.
     """
-    reserved_keys = [k for k in (payload.variables or {}) if str(k).startswith("_")]
-    if reserved_keys:
+    try:
+        TemplateEngine.validate_variables_recursive(payload.variables or {})
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Reserved variable key(s) starting with '_' are not allowed: {', '.join(reserved_keys)}",
-        )
+            detail=str(exc),
+        ) from exc
     if payload.raw_commands and payload.guided_feature:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Cannot supply both raw_commands and guided_feature in the same request",
         )
+    if payload.skip_interface_check:
+        if current_user.role != UserRole.ADMIN:
+            await record_audit_log(
+                db,
+                actor=current_user,
+                action="config_job.skip_interface_check",
+                target_type="config_job_preview",
+                target_id=payload.device_id,
+                outcome="denied",
+                details={"guided_feature": payload.guided_feature},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only administrators may skip interface existence checks",
+            )
+        await record_audit_log(
+            db,
+            actor=current_user,
+            action="config_job.skip_interface_check",
+            target_type="config_job_preview",
+            target_id=payload.device_id,
+            outcome="success",
+            details={"guided_feature": payload.guided_feature},
+        )
+        await db.commit()
     device = await db.scalar(select(Device).where(Device.id == payload.device_id))
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target device not found")
@@ -535,6 +595,25 @@ async def preview_config_diff(
         .order_by(ConfigBackup.created_at.desc())
         .limit(1)
     )
+
+    if payload.guided_feature and not payload.skip_interface_check:
+        target_iface = getattr(validated_model, "port", None) or getattr(validated_model, "interface_name", None)
+        if target_iface:
+            if not latest_backup:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"Guided Builder validation failed: Device '{device.hostname}' has no configuration backup "
+                        f"to verify interface '{target_iface}'. Run a backup first or have an admin pass skip_interface_check=true."
+                    ),
+                )
+            try:
+                verify_interface_exists_in_backup(target_iface, latest_backup.config_text)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Guided Builder validation failed: {exc}",
+                ) from exc
 
     baseline_source = "latest_backup" if latest_backup else "clean_baseline"
     baseline_text = latest_backup.config_text if latest_backup else f"! No previous snapshot found for {device.hostname}\n"

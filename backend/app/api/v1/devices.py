@@ -11,6 +11,7 @@ Devices & Device Groups REST API Endpoints.
   POST   /api/v1/devices/groups       → Create a new device group
 """
 
+import asyncio
 import ipaddress
 import json
 from typing import Annotated
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_role
 from app.config import get_settings
+from app.core.json_utils import safe_json_loads
 from app.models.device import Credential, Device, DeviceGroup, device_group_members
 from app.models.setting import AppSetting
 from app.models.user import User, UserRole
@@ -289,8 +291,8 @@ async def get_sync_policy(
     """Get admin-configured CIDR allowlist and allowed OS types for LibreNMS sync."""
     cidr_setting = await db.scalar(select(AppSetting).where(AppSetting.key == DEFAULT_CRED_CIDRS_KEY))
     os_setting = await db.scalar(select(AppSetting).where(AppSetting.key == SYNC_ALLOWED_OS_KEY))
-    cidrs = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
-    allowed_os = json.loads(os_setting.value) if os_setting and os_setting.value else []
+    cidrs = safe_json_loads(cidr_setting.value if cidr_setting else None, [], context=DEFAULT_CRED_CIDRS_KEY)
+    allowed_os = safe_json_loads(os_setting.value if os_setting else None, [], context=SYNC_ALLOWED_OS_KEY)
     settings = get_settings()
     return {
         "default_cred_eligible_cidrs": cidrs,
@@ -593,7 +595,7 @@ async def scan_device_host_key(
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
     try:
-        key_type, fingerprint = scan_ssh_host_key(device.ip_address, vendor=device.vendor)
+        key_type, fingerprint = await asyncio.to_thread(scan_ssh_host_key, device.ip_address, vendor=device.vendor)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"SSH host key scan failed: {exc}") from exc
 

@@ -6,7 +6,6 @@ mapping vendor OS strings to Netmiko device drivers (cisco_ios, arista_eos, etc.
 """
 
 import ipaddress
-import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -14,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from app.core.json_utils import safe_json_loads
 from app.core.logging import get_logger
 from app.models.device import Credential, Device
 from app.models.setting import AppSetting
@@ -265,12 +265,16 @@ class DeviceSyncService:
         cidr_setting = db.execute(
             select(AppSetting).where(AppSetting.key == "default_cred_eligible_cidrs")
         ).scalar_one_or_none()
-        eligible_cidrs: list[str] = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
+        eligible_cidrs: list[str] = safe_json_loads(
+            cidr_setting.value if cidr_setting else None, [], context="default_cred_eligible_cidrs"
+        )
 
         os_setting = db.execute(
             select(AppSetting).where(AppSetting.key == "sync_allowed_os_types")
         ).scalar_one_or_none()
-        allowed_os_types: list[str] = json.loads(os_setting.value) if os_setting and os_setting.value else []
+        allowed_os_types: list[str] = safe_json_loads(
+            os_setting.value if os_setting else None, [], context="sync_allowed_os_types"
+        )
 
         for item in raw_devices:
             if not isinstance(item, dict):
@@ -314,16 +318,12 @@ class DeviceSyncService:
                 has_sensitive_trust = device.credential_id is not None or device.ssh_host_key_status == "approved"
                 if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
                     # #5: Do not apply IP change when device has credential or approved host key
+                    # Keep existing ssh_host_key approval intact; only flag needs_review and log
                     logger.warning(
                         f"Sync detected IP change ({device.ip_address} -> {ip}) for trusted device "
-                        f"{device.hostname} (ID {device.id}); flagging needs_review and clearing host key approval."
+                        f"{device.hostname} (ID {device.id}); flagging needs_review."
                     )
                     device.review_state = "needs_review"
-                    device.ssh_host_key_status = "unverified"
-                    device.ssh_host_key_fingerprint = None
-                    device.ssh_host_key_type = None
-                    device.ssh_host_key_pending_fingerprint = None
-                    device.ssh_host_key_pending_type = None
                     device.last_seen_at = now
                     updated += 1
                     continue
@@ -390,12 +390,16 @@ class DeviceSyncService:
         cidr_setting = await db.scalar(
             select(AppSetting).where(AppSetting.key == "default_cred_eligible_cidrs")
         )
-        eligible_cidrs: list[str] = json.loads(cidr_setting.value) if cidr_setting and cidr_setting.value else []
+        eligible_cidrs: list[str] = safe_json_loads(
+            cidr_setting.value if cidr_setting else None, [], context="default_cred_eligible_cidrs"
+        )
 
         os_setting = await db.scalar(
             select(AppSetting).where(AppSetting.key == "sync_allowed_os_types")
         )
-        allowed_os_types: list[str] = json.loads(os_setting.value) if os_setting and os_setting.value else []
+        allowed_os_types: list[str] = safe_json_loads(
+            os_setting.value if os_setting else None, [], context="sync_allowed_os_types"
+        )
 
         for item in raw_devices:
             if not isinstance(item, dict):
@@ -436,14 +440,9 @@ class DeviceSyncService:
                 if (ip_would_change or matched_by_hostname) and has_sensitive_trust and ip_would_change:
                     logger.warning(
                         f"Async sync detected IP change ({device.ip_address} -> {ip}) for trusted device "
-                        f"{device.hostname} (ID {device.id}); flagging needs_review and clearing host key approval."
+                        f"{device.hostname} (ID {device.id}); flagging needs_review."
                     )
                     device.review_state = "needs_review"
-                    device.ssh_host_key_status = "unverified"
-                    device.ssh_host_key_fingerprint = None
-                    device.ssh_host_key_type = None
-                    device.ssh_host_key_pending_fingerprint = None
-                    device.ssh_host_key_pending_type = None
                     device.last_seen_at = now
                     updated += 1
                     continue

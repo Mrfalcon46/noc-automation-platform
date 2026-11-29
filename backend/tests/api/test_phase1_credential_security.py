@@ -261,8 +261,8 @@ async def test_n2_sync_rules_and_cidr_validation(test_async_session):
         await test_async_session.refresh(devs["sw-eligible"])
         assert devs["sw-eligible"].ip_address == "192.168.10.20"
         assert devs["sw-eligible"].review_state == "needs_review"
-        assert devs["sw-eligible"].ssh_host_key_status == "unverified"
-        assert devs["sw-eligible"].ssh_host_key_fingerprint is None
+        assert devs["sw-eligible"].ssh_host_key_status == "approved"
+        assert devs["sw-eligible"].ssh_host_key_fingerprint == "SHA256:abc"
 
     app.dependency_overrides.clear()
 
@@ -279,25 +279,37 @@ def test_n1c_and_h2_driver_refuses_missing_or_corrupt_cred_and_unapproved_host_k
     with pytest.raises(PermissionError, match="No SSH credential assigned"):
         NetmikoDriver.build_connection_params(dev, bad_cred)
 
+    import paramiko
+
     good_cred = SimpleNamespace(name="ok", username="noc", encrypted_password=encrypt_value("Pass123!"), encrypted_enable_secret=None)
     driver = NetmikoDriver()
+    fake_key1 = paramiko.RSAKey.generate(2048)
+    fake_key2 = paramiko.RSAKey.generate(2048)
+
+    def _make_mock_connect(key_to_present):
+        conn = MagicMock()
+        def _fake_open():
+            conn.key_policy.missing_host_key(None, dev.ip_address, key_to_present)
+        conn._open.side_effect = _fake_open
+        return conn
+
     with (
         patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
         patch("app.services.netmiko_driver.sync_release_device_lock"),
-        patch("app.services.netmiko_driver.scan_ssh_host_key", return_value=("ssh-rsa", "SHA256:newkey")),
+        patch("app.services.netmiko_driver.ConnectHandler", return_value=_make_mock_connect(fake_key1)),
     ):
         res = driver.push_configuration(dev, "display version", credential=good_cred)
         assert res["status"] == "failed"
         assert "not approved" in res["error"]
-        assert res["pending_host_key"] == ("ssh-rsa", "SHA256:newkey")
+        assert res["pending_host_key"][0] == fake_key1.get_name()
 
-    # Approved key mismatch refuses connection
+    # Approved key mismatch refuses connection on the same connection
     dev.ssh_host_key_status = "approved"
     dev.ssh_host_key_fingerprint = "SHA256:expected"
     with (
         patch("app.services.netmiko_driver.sync_acquire_device_lock", return_value=True),
         patch("app.services.netmiko_driver.sync_release_device_lock"),
-        patch("app.services.netmiko_driver.scan_ssh_host_key", return_value=("ssh-rsa", "SHA256:attacker")),
+        patch("app.services.netmiko_driver.ConnectHandler", return_value=_make_mock_connect(fake_key2)),
     ):
         res2 = driver.push_configuration(dev, "display version", credential=good_cred)
         assert res2["status"] == "failed"
