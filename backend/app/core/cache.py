@@ -17,6 +17,7 @@ import redis.asyncio as aioredis
 from app.config import get_settings
 
 settings = get_settings()
+_LOCK_URL = settings.LOCK_REDIS_URL or settings.CELERY_BROKER_URL
 
 # ── Async Redis Client (FastAPI endpoints, WebSocket pub/sub) ────
 redis_cache = aioredis.from_url(
@@ -27,6 +28,17 @@ redis_cache = aioredis.from_url(
 # ── Sync Redis Client (Celery tasks) ────────────────────────────
 sync_redis_cache = sync_redis.from_url(
     settings.CACHE_REDIS_URL,
+    decode_responses=True,
+)
+
+# ── Dedicated Noeviction Redis Clients for Distributed Locks (M1) ─
+redis_lock = aioredis.from_url(
+    _LOCK_URL,
+    decode_responses=True,
+)
+
+sync_redis_lock = sync_redis.from_url(
+    _LOCK_URL,
     decode_responses=True,
 )
 
@@ -42,16 +54,22 @@ end
 """
 
 
-# ── Per-Device Distributed Lock ─────────────────────────────────
+# ── Per-Device Distributed Lock (noeviction Redis) ──────────────
+async def is_device_locked(device_id: int) -> bool:
+    """Return True if a device currently holds an active distributed lock."""
+    try:
+        return bool(await redis_lock.exists(f"lock:device:{device_id}"))
+    except Exception:
+        return False
+
+
 async def acquire_device_lock(device_id: int, job_id: str) -> bool:
     """
     Attempt to acquire an exclusive lock on a device.
-    Uses Redis SET NX (set-if-not-exists) with TTL expiry.
-
-    Returns True if lock acquired, False if device is already locked.
+    Uses Redis SET NX (set-if-not-exists) with TTL expiry on noeviction Redis.
     """
     lock_key = f"lock:device:{device_id}"
-    acquired = await redis_cache.set(
+    acquired = await redis_lock.set(
         lock_key,
         job_id,
         nx=True,
@@ -63,17 +81,16 @@ async def acquire_device_lock(device_id: int, job_id: str) -> bool:
 async def release_device_lock(device_id: int, job_id: str) -> bool:
     """
     Atomically release a device lock, but ONLY if we own it (compare job_id).
-    Uses a Lua script for atomic compare-and-delete to prevent race conditions.
     """
     lock_key = f"lock:device:{device_id}"
-    result = await redis_cache.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key, job_id)
+    result = await redis_lock.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key, job_id)
     return result == 1
 
 
 def sync_acquire_device_lock(device_id: int, job_id: str) -> bool:
-    """Synchronous version for Celery tasks."""
+    """Synchronous version for Celery tasks (uses noeviction Redis)."""
     lock_key = f"lock:device:{device_id}"
-    acquired = sync_redis_cache.set(
+    acquired = sync_redis_lock.set(
         lock_key,
         job_id,
         nx=True,
@@ -85,6 +102,6 @@ def sync_acquire_device_lock(device_id: int, job_id: str) -> bool:
 def sync_release_device_lock(device_id: int, job_id: str) -> bool:
     """Synchronous atomic lock release for Celery tasks."""
     lock_key = f"lock:device:{device_id}"
-    result = sync_redis_cache.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key, job_id)
+    result = sync_redis_lock.eval(_RELEASE_LOCK_SCRIPT, 1, lock_key, job_id)
     return result == 1
 

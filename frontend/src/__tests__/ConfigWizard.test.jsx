@@ -26,6 +26,7 @@ vi.mock('../api/client', () => ({
   },
   configJobsApi: {
     previewDiff: (...args) => mockPreviewDiff(...args),
+    preflight: vi.fn().mockResolvedValue({ data: { all_ready: true, devices: [{ device_id: 1, hostname: 'sw-huawei-01', status: 'ready', detail: 'Ready' }] } }),
     submit: (...args) => mockSubmit(...args),
     get: vi.fn().mockResolvedValue({ data: { job_id: 'j1', status: 'completed', results: [] } }),
     list: vi.fn().mockResolvedValue({ data: [] }),

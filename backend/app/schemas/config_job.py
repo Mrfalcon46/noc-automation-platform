@@ -445,3 +445,21 @@ class ConfigJobResponse(BaseModel):
     results: list[ConfigResultResponse] | None = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
+
+
+class PreflightRequest(BaseModel):
+    device_ids: list[int] = Field(..., min_length=1)
+    credential_id: int | None = None
+    test_login: bool = False
+
+
+class PreflightDeviceStatus(BaseModel):
+    device_id: int
+    hostname: str
+    status: str  # ready, missing_credential, vendor_unsupported, host_key_unapproved, needs_review, device_locked, login_failed
+    detail: str | None = None
+
+
+class PreflightResponse(BaseModel):
+    all_ready: bool
+    devices: list[PreflightDeviceStatus]

@@ -12,12 +12,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_role
 from app.config import get_settings
-from app.core.rate_limit import is_rate_limited
+from app.core.rate_limit import get_real_client_ip, is_rate_limited
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -85,8 +85,8 @@ async def login(
 ):
     """Authenticate with email/password and receive JWT tokens (C-6 rate-limited)."""
     settings = get_settings()
-    client_ip = request.client.host if request.client else "unknown"
-    throttle_key = f"login:{client_ip}:{payload.email}"
+    client_ip = get_real_client_ip(request)
+    throttle_key = f"login_ip:{client_ip}"
 
     if await is_rate_limited(
         throttle_key,
@@ -103,7 +103,7 @@ async def login(
         # If user entered shorthand username like 'admin', map to default domain
         normalized_identifier = f"{normalized_identifier}@noc.local"
 
-    result = await db.execute(select(User).where(User.email.ilike(normalized_identifier)))
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_identifier))
     user = result.scalar_one_or_none()
 
     if not user or not verify_password(payload.password, user.hashed_password):

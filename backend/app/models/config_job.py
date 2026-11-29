@@ -71,6 +71,7 @@ class ConfigBackup(Base):
         Integer, ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True
     )
     config_text: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_config_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     backup_type: Mapped[str] = mapped_column(
         String(20), default="pre_change", nullable=False
     )  # pre_change, periodic, manual

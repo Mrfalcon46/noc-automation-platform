@@ -25,6 +25,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
 from app.config import get_settings
+from app.core.encryption import encrypt_value
 from app.core.json_utils import safe_json_loads
 from app.models.config_job import ConfigBackup
 from app.models.device import Credential, Device, DeviceGroup, device_group_members
@@ -40,6 +41,7 @@ from app.schemas.device import (
     DeviceUpdate,
 )
 from app.services.audit_service import record_audit_log
+from app.services.backup_redaction import redact_config_secrets
 from app.services.device_sync import DeviceSyncService, is_ip_in_cidrs
 from app.services.netmiko_driver import NetmikoDriver, scan_ssh_host_key
 from app.tasks.device_tasks import sync_devices_task
@@ -812,7 +814,8 @@ async def backup_device_now(
 
     backup = ConfigBackup(
         device_id=device.id,
-        config_text=config_text,
+        config_text=redact_config_secrets(config_text),
+        raw_config_encrypted=encrypt_value(config_text),
         backup_type="manual_baseline",
         created_at=datetime.now(timezone.utc),
     )

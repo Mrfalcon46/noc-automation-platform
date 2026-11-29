@@ -13,13 +13,13 @@ and are NEVER returned by any response schema.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_role
 from app.core.encryption import encrypt_value
-from app.models.device import Credential
+from app.models.device import Credential, Device
 from app.models.setting import AppSetting
 from app.models.user import User, UserRole
 from app.schemas.device import (
@@ -193,11 +193,33 @@ async def delete_credential(
     credential_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_role(UserRole.ADMIN))],
+    force: bool = Query(False, description="Force delete and detach from referencing devices"),
 ):
-    """Delete a credential from the vault."""
+    """Delete a credential from the vault (409 if devices reference it unless force=true)."""
     credential = await db.scalar(select(Credential).where(Credential.id == credential_id))
     if not credential:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found")
+
+    ref_devices = (
+        await db.execute(select(Device).where(Device.credential_id == credential_id))
+    ).scalars().all()
+    if ref_devices and not force:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Credential is referenced by {len(ref_devices)} device(s). Pass force=true to detach and delete.",
+        )
+
+    for dev in ref_devices:
+        dev.credential_id = None
+
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="credential.delete",
+        target_type="credential",
+        target_id=credential.id,
+        details={"name": credential.name, "force": force, "detached_device_count": len(ref_devices)},
+    )
     await db.delete(credential)
     await db.flush()
     await db.commit()

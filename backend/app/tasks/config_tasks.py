@@ -13,13 +13,16 @@ from celery import shared_task
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
+from app.config import get_settings
 from app.core.database import SessionLocal
+from app.core.encryption import encrypt_value
 from app.core.json_utils import safe_json_loads
 from app.core.logging import get_logger
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
 from app.models.device import Credential, Device
 from app.models.setting import AppSetting
 from app.schemas.config_job import validate_guided_params
+from app.services.backup_redaction import redact_config_secrets
 from app.services.command_guardrails import validate_commands
 from app.services.device_sync import is_ip_in_cidrs
 from app.services.netmiko_driver import NetmikoDriver
@@ -38,9 +41,11 @@ def _record_device_result(
     """Persist pre-change backup and execution result on the main DB thread."""
     backup_record = None
     if exec_result.get("pre_change_backup") and not exec_result["pre_change_backup"].startswith("[Backup failed"):
+        raw_pre = exec_result["pre_change_backup"]
         backup_record = ConfigBackup(
             device_id=device_id,
-            config_text=exec_result["pre_change_backup"],
+            config_text=redact_config_secrets(raw_pre),
+            raw_config_encrypted=encrypt_value(raw_pre),
             backup_type="pre_change",
             job_id=job.id,
             created_at=datetime.now(timezone.utc),
@@ -50,10 +55,12 @@ def _record_device_result(
 
     is_success = exec_result["status"] == "success"
     if is_success and exec_result.get("post_change_backup"):
+        raw_post = exec_result["post_change_backup"]
         db.add(
             ConfigBackup(
                 device_id=device_id,
-                config_text=exec_result["post_change_backup"],
+                config_text=redact_config_secrets(raw_post),
+                raw_config_encrypted=encrypt_value(raw_post),
                 backup_type="post_change",
                 job_id=job.id,
                 created_at=datetime.now(timezone.utc),
@@ -89,13 +96,19 @@ def _record_device_result(
     return is_success
 
 
-@shared_task(name="app.tasks.config_tasks.execute_config_job", queue="config")
+@shared_task(
+    name="app.tasks.config_tasks.execute_config_job",
+    queue="config",
+    time_limit=get_settings().CONFIG_JOB_TASK_TIME_LIMIT_SECONDS,
+    soft_time_limit=max(60, get_settings().CONFIG_JOB_TASK_TIME_LIMIT_SECONDS - 60),
+)
 def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
     """
     Execute batch configuration push across multiple target switches.
-    Runs on the isolated `config` queue.
+    Runs on the isolated `config` queue; idempotent under Celery redelivery (M2).
     """
     logger.info(f"Starting execution of config job {job_id_str} across {len(device_ids)} devices...")
+    settings = get_settings()
     template_engine = TemplateEngine()
 
     with SessionLocal() as db:
@@ -107,13 +120,37 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
             logger.error(f"ConfigJob {job_id_str} not found in database")
             return {"status": "error", "error": "Job not found"}
 
+        # Idempotency (M2): skip devices that already succeeded on an earlier delivery
+        existing_success_ids = set(
+            db.execute(
+                select(ConfigResult.device_id).where(
+                    ConfigResult.job_id == job.id,
+                    ConfigResult.status == "success",
+                )
+            ).scalars().all()
+        )
+        pending_device_ids = [did for did in device_ids if did not in existing_success_ids]
+
         now = datetime.now(timezone.utc)
         job.status = "running"
-        job.started_at = now
+        if not job.started_at:
+            job.started_at = now
         job.total_devices = len(device_ids)
-        job.success_count = 0
-        job.failed_count = 0
+        if not existing_success_ids:
+            job.success_count = 0
+            job.failed_count = 0
         db.commit()
+
+        if not pending_device_ids:
+            job.status = "completed"
+            job.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            return {
+                "job_id": job_id_str,
+                "status": job.status,
+                "success_count": job.success_count,
+                "failed_count": job.failed_count,
+            }
 
         try:
             template: ConfigTemplate | None = None
@@ -125,12 +162,13 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
             # Batch fetch all devices, credentials, and groups in a single query (H1: Eliminate N+1)
             devices_query = (
                 select(Device)
-                .where(Device.id.in_(device_ids))
+                .where(Device.id.in_(pending_device_ids))
                 .options(joinedload(Device.credential), joinedload(Device.groups))
             )
             device_map = {d.id: d for d in db.execute(devices_query).scalars().unique().all()}
 
             stop_on_failure = bool(job.variables.get("_stop_on_failure", False)) if job.variables else False
+            canary_first = bool(settings.CONFIG_CANARY_FIRST) or stop_on_failure
 
             # Resolve job-level override credential (dedicated column) or global default fallback credential
             override_credential: Credential | None = None
@@ -162,7 +200,7 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
 
             # Prepare detached thread-safe snapshots (workers never touch SQLAlchemy ORM/db)
             work_items = []
-            for dev_id in device_ids:
+            for dev_id in pending_device_ids:
                 device = device_map.get(dev_id)
                 if not device:
                     logger.warning(f"Device ID {dev_id} not found, skipping")
@@ -336,45 +374,90 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
 
             def _push_one(item):
                 dev_s, cred_s, cfg = item
-                res = NetmikoDriver().push_configuration(device=dev_s, config_commands=cfg, credential=cred_s)
+                try:
+                    res = NetmikoDriver().push_configuration(device=dev_s, config_commands=cfg, credential=cred_s)
+                except Exception as exc:
+                    logger.exception(f"Unhandled worker exception for {dev_s.hostname}: {exc}")
+                    res = {
+                        "status": "failed",
+                        "output_log": "",
+                        "duration_ms": 0,
+                        "pre_change_backup": "",
+                        "error": f"Worker execution error: {exc}",
+                    }
                 return dev_s.id, cfg, res
 
-            # If stop_on_failure is enabled with >1 switch, run Switch #1 first as Canary
+            def _is_auth_failure(res: dict) -> bool:
+                return bool(res.get("auth_failed")) or "authentication failed" in (res.get("error") or "").lower()
+
+            def _mark_remaining_skipped(items, reason: str) -> None:
+                for rem_dev, _, _ in items:
+                    db.add(ConfigResult(
+                        job_id=job.id,
+                        device_id=rem_dev.id,
+                        status="skipped",
+                        rendered_config="",
+                        output_log=f"[SKIPPED] {reason}",
+                        error_message=reason,
+                        execution_duration_ms=0,
+                        executed_at=datetime.now(timezone.utc),
+                    ))
+                    job.failed_count += 1
+                db.commit()
+
+            consecutive_auth_failures = 0
+            max_consec_auth = max(1, int(settings.CONFIG_MAX_CONSECUTIVE_AUTH_FAILURES))
+
+            # Canary-first is the default for batches > 1 device (N8)
             parallel_items = work_items
-            if stop_on_failure and len(work_items) > 1:
+            if canary_first and len(work_items) > 1:
                 canary_dev_id, canary_cfg, canary_res = _push_one(work_items[0])
                 canary_ok = _record_device_result(db, job, canary_dev_id, canary_cfg, canary_res)
                 if not canary_ok:
+                    if _is_auth_failure(canary_res):
+                        consecutive_auth_failures += 1
                     remaining_items = work_items[1:]
                     logger.warning(
-                        f"Circuit breaker triggered: canary device {work_items[0][0].hostname} failed. "
-                        f"Aborting execution for {len(remaining_items)} remaining devices."
+                        f"Canary device {work_items[0][0].hostname} failed. "
+                        f"Skipping {len(remaining_items)} remaining devices."
                     )
-                    for rem_dev, _, _ in remaining_items:
-                        db.add(ConfigResult(
-                            job_id=job.id,
-                            device_id=rem_dev.id,
-                            status="skipped",
-                            rendered_config="",
-                            output_log="[SKIPPED] Batch aborted by stop-on-failure circuit breaker.",
-                            error_message="Aborted due to prior device failure in batch",
-                            execution_duration_ms=0,
-                            executed_at=datetime.now(timezone.utc),
-                        ))
-                        job.failed_count += 1
-                    db.commit()
+                    _mark_remaining_skipped(remaining_items, "Aborted due to prior device failure in batch")
                     parallel_items = []
                 else:
+                    consecutive_auth_failures = 0
                     parallel_items = work_items[1:]
 
-            # Run remaining (or all) switches concurrently across threads
+            # Run remaining (or all) switches concurrently with bounded parallelism + auth circuit breaker
             if parallel_items:
-                max_workers = min(10, len(parallel_items))
+                max_workers = min(max(1, int(settings.CONFIG_MAX_PARALLEL_WORKERS)), len(parallel_items))
                 with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                    futures = [pool.submit(_push_one, item) for item in parallel_items]
-                    for fut in as_completed(futures):
+                    futures_map = {pool.submit(_push_one, item): item for item in parallel_items}
+                    completed_ids: set[int] = set()
+                    aborted_auth = False
+                    for fut in as_completed(futures_map):
                         dev_id, cfg, exec_res = fut.result()
-                        _record_device_result(db, job, dev_id, cfg, exec_res)
+                        completed_ids.add(dev_id)
+                        ok = _record_device_result(db, job, dev_id, cfg, exec_res)
+                        if not ok and _is_auth_failure(exec_res):
+                            consecutive_auth_failures += 1
+                            if consecutive_auth_failures >= max_consec_auth:
+                                aborted_auth = True
+                                for f_rem in futures_map:
+                                    f_rem.cancel()
+                                remaining_unprocessed = [
+                                    item for _, item in futures_map.items()
+                                    if item[0].id not in completed_ids
+                                ]
+                                if remaining_unprocessed:
+                                    _mark_remaining_skipped(
+                                        remaining_unprocessed,
+                                        f"Aborted after {consecutive_auth_failures} consecutive authentication failures",
+                                    )
+                                break
+                        elif ok:
+                            consecutive_auth_failures = 0
+                    if aborted_auth:
+                        logger.warning(f"Job {job_id_str} stopped after {consecutive_auth_failures} consecutive auth failures")
 
             # Finalize job status
             finish_time = datetime.now(timezone.utc)

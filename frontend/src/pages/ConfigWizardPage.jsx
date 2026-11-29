@@ -55,6 +55,8 @@ export const ConfigWizardPage = () => {
   const [isExecuting, setIsExecuting] = useState(false);
   const [stopOnFailure, setStopOnFailure] = useState(true);
   const [skipInterfaceCheck, setSkipInterfaceCheck] = useState(false);
+  const [preflightResult, setPreflightResult] = useState(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
   const [previewTab, setPreviewTab] = useState('commands'); // 'commands' or 'diff'
   const [diffText, setDiffText] = useState('');
   const [loadingDiff, setLoadingDiff] = useState(false);
@@ -126,6 +128,29 @@ export const ConfigWizardPage = () => {
       setDefaultCredentialId(res.data?.credential_id || null);
     }).catch(() => {});
   }, [singleTargetId]);
+
+  const runPreflight = async (testLogin = false) => {
+    if (!selectedDeviceIds.length || typeof configJobsApi.preflight !== 'function') return;
+    setPreflightLoading(true);
+    try {
+      const res = await configJobsApi.preflight({
+        device_ids: selectedDeviceIds,
+        credential_id: overrideCredentialId ? Number(overrideCredentialId) : null,
+        test_login: testLogin,
+      });
+      setPreflightResult(res.data);
+    } catch {
+      setPreflightResult(null);
+    } finally {
+      setPreflightLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (currentStep === 3 && selectedDeviceIds.length > 0) {
+      runPreflight(false);
+    }
+  }, [currentStep, selectedDeviceIds, overrideCredentialId]);
 
   const fetchHistory = async () => {
     setLoadingHistory(true);
@@ -1362,6 +1387,35 @@ export const ConfigWizardPage = () => {
             </p>
           </div>
 
+          {/* Preflight Readiness Check (N12) */}
+          <div style={{ background: '#faf9f6', border: '1px solid var(--border-card)', padding: '1rem', borderRadius: '8px', marginBottom: '1.25rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+              <strong style={{ fontSize: '0.88rem', color: 'var(--text-main)' }}>
+                Target Device Preflight Readiness
+              </strong>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => runPreflight(true)}
+                disabled={preflightLoading}
+              >
+                {preflightLoading ? 'Checking...' : 'Test SSH Login'}
+              </button>
+            </div>
+            {preflightResult?.devices?.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '0.82rem' }}>
+                {preflightResult.devices.map((d) => (
+                  <div key={d.device_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{d.hostname}</span>
+                    <span className={`badge ${d.status === 'ready' ? 'badge-ok' : 'badge-warn'}`}>
+                      {d.status}{d.detail && d.status !== 'ready' ? ` — ${d.detail}` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <button className="btn btn-secondary" onClick={() => setCurrentStep(2)}>
               <ArrowLeft size={16} /> Back to Parameters
@@ -1369,7 +1423,7 @@ export const ConfigWizardPage = () => {
             <button
               className="btn btn-primary"
               onClick={handleExecuteJob}
-              disabled={previewErrors.length > 0 || isExecuting}
+              disabled={previewErrors.length > 0 || isExecuting || (preflightResult && !preflightResult.all_ready)}
               style={{ background: 'var(--status-ok)', borderColor: 'var(--status-ok)' }}
             >
               <Play size={16} /> Commit & Deploy Configuration

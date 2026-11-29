@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     # ── Redis Cache (App data, WebSockets — LRU eviction) ────────
     CACHE_REDIS_URL: str = "redis://redis-cache:6379/0"
 
+    # ── Redis Lock Store (noeviction, falls back to CELERY_BROKER_URL) ─
+    LOCK_REDIS_URL: str = ""
+
     # ── JWT Authentication ───────────────────────────────────────
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
@@ -123,6 +126,15 @@ class Settings(BaseSettings):
     BULK_ASSIGN_MAX_DEVICES: int = 200
     SSH_VERIFY_HOST_KEYS: bool = True
     SSH_HOST_KEY_MODE: str = "enforce"  # "enforce" | "report_only"
+
+    # ── Phase 4 Execution, Concurrency & Proxy Hardening ─────────
+    CONFIG_CANARY_FIRST: bool = True
+    CONFIG_MAX_PARALLEL_WORKERS: int = 3
+    CONFIG_MAX_CONSECUTIVE_AUTH_FAILURES: int = 3
+    CONFIG_JOB_TASK_TIME_LIMIT_SECONDS: int = 600
+    SSH_DEFAULT_DELAY_FACTOR: float = 1.0
+    SSH_LEGACY_DELAY_FACTOR: float = 1.5
+    TRUSTED_PROXY_IPS: str = "127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16"
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":

@@ -14,6 +14,7 @@ import hashlib
 import re
 import socket
 import time
+import uuid
 from typing import Any
 
 import paramiko
@@ -200,6 +201,10 @@ class NetmikoDriver:
                 logger.error(f"Failed to decrypt enable secret for credential {credential.name}: {exc}")
                 raise PermissionError("No SSH credential assigned") from exc
 
+        settings = get_settings()
+        is_legacy = (device.vendor or "").lower().strip() in LEGACY_SSH_VENDORS
+        delay_factor = settings.SSH_LEGACY_DELAY_FACTOR if is_legacy else settings.SSH_DEFAULT_DELAY_FACTOR
+
         params: dict[str, Any] = {
             "device_type": device_type,
             "host": device.ip_address,
@@ -208,14 +213,14 @@ class NetmikoDriver:
             "port": ssh_port,
             "timeout": 20,
             "fast_cli": False,
-            "global_delay_factor": 0.7,
+            "global_delay_factor": delay_factor,
         }
 
         if secret:
             params["secret"] = secret
 
         # Allow legacy SSH key exchange for older switch firmware (Huawei VRP, HP Comware)
-        if device.vendor in LEGACY_SSH_VENDORS:
+        if is_legacy:
             params["disabled_algorithms"] = dict(LEGACY_DISABLED_ALGORITHMS)
             params["conn_timeout"] = 30
 
@@ -315,7 +320,7 @@ class NetmikoDriver:
           3. Command batch execution via Netmiko send_config_set()
           4. Execution duration and output logging
         """
-        lock_token = f"job-{int(time.time())}-{device.id}"
+        lock_token = str(uuid.uuid4())
         # Signature is (device_id, job_id) — positional to avoid kwarg drift (F-1)
         locked = sync_acquire_device_lock(device.id, lock_token)
 
@@ -401,8 +406,25 @@ class NetmikoDriver:
                 try:
                     pre_change_backup = net_connect.send_command(backup_cmd).strip()
                 except Exception as exc:
-                    logger.warning(f"Could not take pre-change backup for {device.hostname}: {exc}")
-                    pre_change_backup = f"[Backup failed: {exc}]"
+                    err = f"Pre-change backup failed for {device.hostname}: {exc} — aborting push (Contract C10)"
+                    logger.error(err)
+                    return {
+                        "status": "failed",
+                        "output_log": "",
+                        "duration_ms": int((time.perf_counter() - start_time) * 1000),
+                        "pre_change_backup": "",
+                        "error": err,
+                    }
+                if not pre_change_backup:
+                    err = f"Pre-change backup returned empty output for {device.hostname} — aborting push (Contract C10)"
+                    logger.error(err)
+                    return {
+                        "status": "failed",
+                        "output_log": "",
+                        "duration_ms": int((time.perf_counter() - start_time) * 1000),
+                        "pre_change_backup": "",
+                        "error": err,
+                    }
 
                 output_log = net_connect.send_config_set(commands_list)
 
@@ -462,6 +484,7 @@ class NetmikoDriver:
                 "duration_ms": duration_ms,
                 "pre_change_backup": pre_change_backup,
                 "error": error_msg,
+                "auth_failed": True,
             }
         except NetmikoTimeoutException as exc:
             error_msg = f"SSH Connection timed out: {exc}"
@@ -485,6 +508,27 @@ class NetmikoDriver:
                 "pre_change_backup": pre_change_backup,
                 "error": error_msg,
             }
+        finally:
+            sync_release_device_lock(device.id, lock_token)
+
+    def test_login(
+        self,
+        device: Device,
+        credential: Credential | None = None,
+    ) -> tuple[bool, str | None]:
+        """Connect-and-disconnect SSH login check under the per-device Redis lock (N12)."""
+        lock_token = str(uuid.uuid4())
+        if not sync_acquire_device_lock(device.id, lock_token):
+            return False, f"Device {device.hostname} is locked by another operation"
+        try:
+            params = self.build_connection_params(device, credential)
+            net_connect, _ = self._open_pinned_connection(device, params)
+            with net_connect:
+                if params.get("secret"):
+                    net_connect.enable()
+            return True, None
+        except Exception as exc:
+            return False, str(exc)
         finally:
             sync_release_device_lock(device.id, lock_token)
 

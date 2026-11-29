@@ -7,6 +7,7 @@ Config Jobs & Backups REST API Endpoints.
   GET  /api/v1/config-jobs/backups/{backup_id} → Get full running-config snapshot text (Contract C10)
 """
 
+import asyncio
 import hashlib
 import re
 import uuid
@@ -19,8 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db, require_role
+from app.config import get_settings
+from app.core.cache import is_device_locked
+from app.core.encryption import decrypt_value
+from app.core.json_utils import safe_json_loads
 from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigTemplate
 from app.models.device import Credential, Device
+from app.models.setting import AppSetting
 from app.models.user import User, UserRole
 from app.schemas.config_job import (
     ConfigBackupResponse,
@@ -30,11 +36,16 @@ from app.schemas.config_job import (
     ConfigJobResponse,
     ConfigRollbackRequest,
     ConfigRollbackResponse,
+    PreflightDeviceStatus,
+    PreflightRequest,
+    PreflightResponse,
     SkippedRollbackLine,
     validate_guided_params,
 )
 from app.services.audit_service import record_audit_log
 from app.services.command_guardrails import find_risky_commands, validate_commands
+from app.services.device_sync import is_ip_in_cidrs
+from app.services.netmiko_driver import NetmikoDriver
 from app.services.template_engine import (
     TemplateEngine,
     render_guided_commands,
@@ -119,6 +130,10 @@ async def list_config_jobs(
             item.created_by_email = j.created_by.email
         item.job_type_label = _classify_job_type(j)
         item.target_devices = [dev_map.get(r.device_id, f"Device #{r.device_id}") for r in (j.results or [])]
+        if current_user.role == UserRole.VIEWER and item.results:
+            for r in item.results:
+                r.rendered_config = None
+                r.output_log = None
         enriched.append(item)
     return enriched
 
@@ -349,17 +364,22 @@ async def get_config_job(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Config job '{job_id_or_uuid}' not found",
         )
-    return job
+    resp = ConfigJobResponse.model_validate(job)
+    if current_user.role == UserRole.VIEWER and resp.results:
+        for r in resp.results:
+            r.rendered_config = None
+            r.output_log = None
+    return resp
 
 
-# ── Backups & Diff Inspection (Contract C10) ─────────────────────
+# ── Backups & Diff Inspection (Contract C10, H3: ADMIN/ENGINEER only) ─
 @router.get("/backups/{backup_id}", response_model=ConfigBackupResponse)
 async def get_config_backup(
     backup_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
 ):
-    """Retrieve full switch running-configuration text snapshot."""
+    """Retrieve redacted switch running-configuration text snapshot (Admin & Engineer only)."""
     backup = await db.scalar(select(ConfigBackup).where(ConfigBackup.id == backup_id))
     if not backup:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup snapshot not found")
@@ -370,10 +390,10 @@ async def get_config_backup(
 async def list_device_backups(
     device_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
     limit: int = Query(20, ge=1, le=100),
 ):
-    """List historical running-config backups for a specific switch."""
+    """List historical running-config backups for a specific switch (Admin & Engineer only)."""
     query = (
         select(ConfigBackup)
         .where(ConfigBackup.device_id == device_id)
@@ -605,9 +625,15 @@ async def rollback_from_backup(
             )
 
     pushed_config = orig_res.rendered_config if (orig_res and orig_res.rendered_config) else ""
+    raw_backup_text = backup.config_text
+    if getattr(backup, "raw_config_encrypted", None):
+        try:
+            raw_backup_text = decrypt_value(backup.raw_config_encrypted)
+        except Exception:
+            raw_backup_text = backup.config_text
 
     try:
-        rollback_commands, skipped_lines = _build_rollback_commands(backup.config_text, device.vendor, pushed_config)
+        rollback_commands, skipped_lines = _build_rollback_commands(raw_backup_text, device.vendor, pushed_config)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
@@ -692,11 +718,115 @@ async def rollback_from_backup(
     )
 
 
+@router.post("/preflight", response_model=PreflightResponse)
+async def preflight_config_job(
+    payload: PreflightRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
+):
+    """Pre-flight readiness check for target devices (N12)."""
+    if payload.credential_id is not None and current_user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators may test with a per-job credential override",
+        )
+
+    settings = get_settings()
+    override_cred = None
+    if payload.credential_id is not None:
+        override_cred = await db.scalar(select(Credential).where(Credential.id == payload.credential_id))
+        if not override_cred:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Override credential not found")
+
+    default_cred = None
+    def_setting = await db.scalar(select(AppSetting).where(AppSetting.key == "default_ssh_credential_id"))
+    if def_setting and def_setting.value and def_setting.value.isdigit():
+        default_cred = await db.scalar(select(Credential).where(Credential.id == int(def_setting.value)))
+
+    cidr_setting = await db.scalar(select(AppSetting).where(AppSetting.key == "default_cred_eligible_cidrs"))
+    eligible_cidrs = safe_json_loads(
+        cidr_setting.value if cidr_setting else None, [], context="default_cred_eligible_cidrs"
+    )
+
+    devs = (
+        await db.execute(
+            select(Device)
+            .where(Device.id.in_(payload.device_ids))
+            .options(selectinload(Device.credential), selectinload(Device.groups))
+        )
+    ).scalars().unique().all()
+    dev_map = {d.id: d for d in devs}
+
+    results: list[PreflightDeviceStatus] = []
+    login_candidates: list[tuple[int, Device, Credential]] = []
+
+    for did in payload.device_ids:
+        dev = dev_map.get(did)
+        if not dev:
+            results.append(PreflightDeviceStatus(device_id=did, hostname=f"#{did}", status="needs_review", detail="Device not found"))
+            continue
+        if getattr(dev, "review_state", "approved") == "needs_review":
+            results.append(PreflightDeviceStatus(device_id=dev.id, hostname=dev.hostname, status="needs_review", detail="Device requires admin review"))
+            continue
+        if (dev.vendor or "").lower().strip() in ("juniper_junos", "juniper"):
+            results.append(PreflightDeviceStatus(device_id=dev.id, hostname=dev.hostname, status="vendor_unsupported", detail="juniper_junos push is unsupported"))
+            continue
+
+        is_eligible = (
+            any(getattr(g, "is_default_cred_eligible", False) for g in (dev.groups or []))
+            or is_ip_in_cidrs(dev.ip_address, eligible_cidrs)
+        )
+        cred = override_cred or dev.credential or (default_cred if is_eligible else None)
+        if not cred:
+            results.append(PreflightDeviceStatus(device_id=dev.id, hostname=dev.hostname, status="missing_credential", detail="No SSH credential assigned"))
+            continue
+        allowed_vendors = getattr(cred, "allowed_vendors", None) or []
+        if allowed_vendors and (dev.vendor or "").lower() not in [str(v).lower() for v in allowed_vendors]:
+            results.append(PreflightDeviceStatus(device_id=dev.id, hostname=dev.hostname, status="vendor_unsupported", detail=f"Credential '{cred.name}' not allowed for '{dev.vendor}'"))
+            continue
+
+        if (
+            settings.SSH_VERIFY_HOST_KEYS
+            and (settings.SSH_HOST_KEY_MODE or "enforce").lower() != "report_only"
+            and getattr(dev, "ssh_host_key_status", "unverified") != "approved"
+        ):
+            results.append(PreflightDeviceStatus(device_id=dev.id, hostname=dev.hostname, status="host_key_unapproved", detail="SSH host key is not approved"))
+            continue
+
+        if await is_device_locked(dev.id):
+            results.append(PreflightDeviceStatus(device_id=dev.id, hostname=dev.hostname, status="device_locked", detail="Device is locked by an active job"))
+            continue
+
+        idx = len(results)
+        results.append(PreflightDeviceStatus(device_id=dev.id, hostname=dev.hostname, status="ready", detail="Ready"))
+        if payload.test_login:
+            login_candidates.append((idx, dev, cred))
+
+    if payload.test_login and login_candidates:
+        sem = asyncio.Semaphore(3)
+        driver = NetmikoDriver()
+
+        async def _probe(idx: int, dev_obj: Device, cred_obj: Credential):
+            async with sem:
+                ok, err = await asyncio.to_thread(driver.test_login, dev_obj, cred_obj)
+            if not ok:
+                results[idx] = PreflightDeviceStatus(
+                    device_id=dev_obj.id,
+                    hostname=dev_obj.hostname,
+                    status="login_failed",
+                    detail=err or "SSH login test failed",
+                )
+
+        await asyncio.gather(*(_probe(i, d, c) for i, d, c in login_candidates))
+
+    return PreflightResponse(all_ready=all(r.status == "ready" for r in results), devices=results)
+
+
 @router.post("/preview-diff", response_model=ConfigDiffPreviewResponse)
 async def preview_config_diff(
     payload: ConfigDiffPreviewRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_role(UserRole.ADMIN, UserRole.ENGINEER))],
 ):
     """
     Generate unified visual diff between switch's latest baseline snapshot and candidate config.

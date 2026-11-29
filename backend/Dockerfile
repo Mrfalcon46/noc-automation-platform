@@ -50,4 +50,4 @@ RUN addgroup --system noc && adduser --system --ingroup noc noc
 USER noc
 
 # Default command (overridden per service in docker-compose.yml)
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--proxy-headers", "--forwarded-allow-ips=*"]

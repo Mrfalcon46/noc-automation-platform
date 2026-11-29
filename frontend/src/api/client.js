@@ -114,6 +114,7 @@ export const configJobsApi = {
   submit: (data) => api.post('/config-jobs', data),
   getBackup: (backupId) => api.get(`/config-jobs/backups/${backupId}`),
   previewDiff: (data) => api.post('/config-jobs/preview-diff', data),
+  preflight: (data) => api.post('/config-jobs/preflight', data),
   rollback: (backupId, data) => api.post(`/config-jobs/backups/${backupId}/rollback`, data || {}),
 };
 

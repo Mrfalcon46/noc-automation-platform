@@ -307,6 +307,12 @@ async def update_engineer(
     if not engineer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engineer not found")
 
+    if current_user.role != UserRole.ADMIN and engineer.email.lower() != current_user.email.lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Engineers may only update their own profile",
+        )
+
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(engineer, field, value)
 
@@ -335,6 +341,12 @@ async def delete_engineer(
     engineer = await db.scalar(select(Engineer).where(Engineer.id == engineer_id))
     if not engineer:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engineer not found")
+
+    if current_user.role != UserRole.ADMIN and engineer.email.lower() != current_user.email.lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Engineers may only update their own profile",
+        )
 
     eng_email = engineer.email
     eng_name = engineer.name
