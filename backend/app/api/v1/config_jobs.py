@@ -532,16 +532,20 @@ def _build_rollback_commands(
                 prev_block = _extract_block_from_backup(backup_text, current_ctx)
                 prev_lower = {b.strip().lower() for b in prev_block}
                 block_out: list[str] = [current_ctx]
+                modified_prefixes: set[str] = set()
                 for sub in ctx_cmds:
                     sl = sub.strip().lower()
                     if sl not in prev_lower:
+                        modified_prefixes.add(sl.split()[0] if sl.split() else sl)
                         neg, reason = _negate_line(sub, is_huawei, is_juniper)
                         if neg:
                             block_out.append(f" {neg}")
                         elif reason:
                             skipped_lines.append({"line": sub, "reason": reason})
                 for prev_line in prev_block[1:]:
-                    if prev_line.strip().lower() not in {x.strip().lower() for x in block_out}:
+                    pl = prev_line.strip().lower()
+                    pl_prefix = pl.split()[0] if pl.split() else pl
+                    if pl_prefix in modified_prefixes and pl not in {x.strip().lower() for x in block_out}:
                         block_out.append(prev_line)
                 if is_huawei and any(x.strip().lower() == "undo port link-type" for x in block_out):
                     # Huawei VRP requires removing trunk/access VLANs before `undo port link-type`

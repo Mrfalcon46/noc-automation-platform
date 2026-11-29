@@ -300,3 +300,13 @@ def test_p3_huawei_undo_port_link_type_rollback_syntax():
     assert "undo port link-type" in lines
     assert "undo port link-type trunk" not in lines
     assert lines.index("undo port trunk allow-pass vlan 143") < lines.index("undo port link-type")
+
+
+
+def test_p3_huawei_rollback_does_not_replay_unchanged_vlan_name():
+    backup = "sysname SW1\nvlan 143\n name DATA_VLAN\n description DATA_VLAN\ninterface XGigabitEthernet0/0/4\n"
+    pushed = "vlan 143\n description DATA_VLAN\n quit\ninterface XGigabitEthernet0/0/4\n port link-type trunk\n port trunk allow-pass vlan 143\n quit"
+    cmds, _ = _build_rollback_commands(backup, "huawei_vrp", pushed)
+    assert "name DATA_VLAN" not in cmds
+    assert "undo port trunk allow-pass vlan 143" in cmds
+    assert "undo port link-type" in cmds
