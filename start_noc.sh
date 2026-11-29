@@ -39,6 +39,5 @@ docker compose exec -T backend python scripts/init_production.py
 echo "==================================================="
 echo "[OK] NOC Automation Platform is LIVE & Operational!"
 echo "  - Web Dashboard:    http://$(hostname -I | awk '{print $1}') (or http://localhost)"
-echo "  - OpenAPI Docs:     http://localhost/api/docs"
-echo "  - WhatsApp Gateway: http://localhost:8080"
+echo "  - OpenAPI Docs:     http://localhost/api/docs (DEBUG=true only)"
 echo "==================================================="

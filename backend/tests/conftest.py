@@ -11,7 +11,6 @@ import os
 
 os.environ["SECRET_KEY"] = "test-secret-key-0123456789abcdef0123456789abcdef"
 os.environ["ENCRYPTION_KEY"] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="  # valid 32-byte Fernet key
-os.environ.setdefault("WEBHOOK_SECRET", "test-webhook-secret")
 
 import pytest
 from app.api.deps import get_current_user, get_db
@@ -33,7 +32,7 @@ celery_app.conf.update(
 TEST_ASYNC_DB_URL = "sqlite+aiosqlite:///:memory:"
 
 # Header used by authenticated webhook tests (C-5)
-WEBHOOK_TEST_HEADERS = {"X-Webhook-Secret": os.environ["WEBHOOK_SECRET"]}
+WEBHOOK_TEST_HEADERS = {"X-Webhook-Secret": "test-webhook-secret"}
 
 
 @pytest.fixture(autouse=True)

@@ -56,9 +56,9 @@ app = FastAPI(
     title=settings.APP_NAME,
     description="Network Operations Center Automation Platform",
     version="0.4.1",
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
-    openapi_url="/api/openapi.json",
+    docs_url="/api/docs" if settings.DEBUG else None,
+    redoc_url="/api/redoc" if settings.DEBUG else None,
+    openapi_url="/api/openapi.json" if settings.DEBUG else None,
     lifespan=lifespan,
 )
 
@@ -79,6 +79,8 @@ app.add_middleware(RequestLoggingMiddleware)
 
 @app.get("/docs", include_in_schema=False)
 async def redirect_docs():
+    if not settings.DEBUG:
+        return JSONResponse(status_code=404, content={"detail": "API documentation is disabled in production"})
     return RedirectResponse(url="/api/docs")
 
 

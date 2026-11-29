@@ -33,6 +33,7 @@ _INSECURE_SECRETS = {
     "change-me-to-a-random-string-at-least-32-chars-long",
     "default_insecure_development_secret_key_min_32_chars_long",
     "jXL2rNMutTppQNsWCDBzDlrraJ0egugtRM81623S1Bc=",
+    "KRRA2zD1GJhh0rAQAbaRUFFVN-WEBckhsqk2lkJaynA=",
     "change-me-generate-with-fernet",
 }
 
@@ -64,9 +65,6 @@ class Settings(BaseSettings):
         "http://localhost:5173,"
         "http://127.0.0.1:5173"
     )
-
-    # ── WhatsApp webhook shared secret (C-5) ─────────────────────
-    WEBHOOK_SECRET: str = ""  # REQUIRED in production: custom webhook verification secret
 
     # ── Login brute-force protection (C-6) ────────────────────────
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 10

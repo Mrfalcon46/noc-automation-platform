@@ -6,8 +6,8 @@ x-backend-env: &backend-env
   ENCRYPTION_KEY: "${ENCRYPTION_KEY:?Error: ENCRYPTION_KEY is required}"
   DATABASE_ASYNC_URL: "postgresql+asyncpg://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
   DATABASE_SYNC_URL: "postgresql://${DB_USER:-noc_admin}:${DB_PASSWORD:?Error: DB_PASSWORD is required}@db:5432/${DB_NAME:-noc_platform}"
-  CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD:-noc_redis_secure_2026}@redis-broker:6379/0"
-  CACHE_REDIS_URL: "redis://:${REDIS_PASSWORD:-noc_redis_secure_2026}@redis-cache:6379/0"
+  CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}@redis-broker:6379/0"
+  CACHE_REDIS_URL: "redis://:${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}@redis-cache:6379/0"
   LIBRENMS_URL: ${LIBRENMS_URL}
   LIBRENMS_TOKEN: ${LIBRENMS_TOKEN}
 
@@ -52,11 +52,11 @@ services:
     image: redis:7-alpine
     container_name: noc-redis-broker
     restart: unless-stopped
-    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-noc_redis_secure_2026}"]
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}"]
     volumes:
       - redis_broker_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-noc_redis_secure_2026}", "--no-auth-warning", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}", "--no-auth-warning", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -73,11 +73,11 @@ services:
     image: redis:7-alpine
     container_name: noc-redis-cache
     restart: unless-stopped
-    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:-noc_redis_secure_2026}"]
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--requirepass", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}"]
     volumes:
       - redis_cache_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-noc_redis_secure_2026}", "--no-auth-warning", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?Error: REDIS_PASSWORD is required}", "--no-auth-warning", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -226,7 +226,7 @@ services:
       dockerfile: Dockerfile
     container_name: noc-flower
     restart: unless-stopped
-    command: ["celery", "-A", "app.celery_app.celery_app", "flower", "--port=5555", "--basic-auth=${FLOWER_USER:-admin}:${FLOWER_PASSWORD:-changeme}"]
+    command: ["celery", "-A", "app.celery_app.celery_app", "flower", "--port=5555", "--basic-auth=${FLOWER_USER:-admin}:${FLOWER_PASSWORD:?Error: FLOWER_PASSWORD is required}"]
     environment:
       <<: *backend-env
     depends_on:
@@ -250,6 +250,9 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
+    volumes:
+      - ./certs:/etc/nginx/certs:ro
     depends_on:
       - backend
     deploy:

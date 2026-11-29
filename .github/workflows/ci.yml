@@ -7,15 +7,26 @@ on:
     branches: [main]
 
 jobs:
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   backend-quality:
     name: Backend Lint, Security & Tests
     runs-on: ubuntu-latest
     env:
       SECRET_KEY: ci-testing-secret-key-that-is-at-least-32-chars-long-secure
-      ENCRYPTION_KEY: KRRA2zD1GJhh0rAQAbaRUFFVN-WEBckhsqk2lkJaynA=
       DATABASE_ASYNC_URL: sqlite+aiosqlite:///./test_noc.db
       DATABASE_SYNC_URL: sqlite:///./test_noc.db
-      WHATSAPP_GATEWAY_KEY: ci-testing-whatsapp-gateway-key-strong
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -27,11 +38,16 @@ jobs:
           cache: "pip"
           cache-dependency-path: "backend/requirements.txt"
 
+      - name: Generate Ephemeral CI Fernet Key
+        run: |
+          python -c "from cryptography.fernet import Fernet; print('ENCRYPTION_KEY=' + Fernet.generate_key().decode())" >> "$GITHUB_ENV"
+
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt
           pip install -r backend/requirements-dev.txt
+          pip install pip-audit
           pip install -e backend/
 
       - name: Run Linting (Ruff)
@@ -39,6 +55,9 @@ jobs:
 
       - name: Run Security Scan (Bandit)
         run: bandit -r backend/ -ll -x backend/.venv,backend/tests
+
+      - name: Run Dependency Vulnerability Audit (pip-audit)
+        run: pip-audit -r backend/requirements.txt
 
       - name: Run Automated Tests (Pytest)
         run: pytest backend/ -v
