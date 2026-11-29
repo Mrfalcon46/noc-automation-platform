@@ -28,6 +28,7 @@ from app.core.cache import sync_acquire_device_lock, sync_release_device_lock
 from app.core.encryption import decrypt_value
 from app.core.logging import get_logger
 from app.models.device import Credential, Device
+from app.services.command_guardrails import validate_commands
 
 logger = get_logger("netmiko_driver")
 
@@ -335,11 +336,8 @@ class NetmikoDriver:
         error_msg = None
 
         try:
-            # 1. Format commands list
-            if isinstance(config_commands, str):
-                commands_list = [line.strip() for line in config_commands.splitlines() if line.strip()]
-            else:
-                commands_list = config_commands
+            # 1. Format & validate commands list against guardrails
+            commands_list = validate_commands(config_commands)
 
             if not commands_list:
                 return {

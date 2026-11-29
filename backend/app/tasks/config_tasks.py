@@ -20,6 +20,7 @@ from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult, ConfigT
 from app.models.device import Credential, Device
 from app.models.setting import AppSetting
 from app.schemas.config_job import validate_guided_params
+from app.services.command_guardrails import validate_commands
 from app.services.device_sync import is_ip_in_cidrs
 from app.services.netmiko_driver import NetmikoDriver
 from app.services.template_engine import TemplateEngine, render_guided_commands, verify_interface_exists_in_backup
@@ -267,6 +268,24 @@ def execute_config_job_task(job_id_str: str, device_ids: list[int]) -> dict:
                         continue
                 else:
                     rendered_config = job.raw_commands or ""
+
+                try:
+                    validate_commands(rendered_config)
+                except ValueError as guard_exc:
+                    logger.warning(f"Command guardrail blocked job {job_id_str} for {device.hostname}: {guard_exc}")
+                    db.add(ConfigResult(
+                        job_id=job.id,
+                        device_id=device.id,
+                        status="failed",
+                        rendered_config="",
+                        output_log="",
+                        error_message=str(guard_exc),
+                        execution_duration_ms=0,
+                        executed_at=datetime.now(timezone.utc),
+                    ))
+                    job.failed_count += 1
+                    db.commit()
+                    continue
 
                 dev_snap = SimpleNamespace(
                     id=device.id,

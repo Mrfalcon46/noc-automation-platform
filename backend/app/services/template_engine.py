@@ -19,6 +19,7 @@ from jinja2 import sandbox as jinja2_sandbox
 
 from app.core.logging import get_logger
 from app.schemas.config_job import validate_guided_params
+from app.services.command_guardrails import validate_commands
 
 logger = get_logger("template_engine")
 
@@ -167,6 +168,8 @@ class TemplateEngine:
         try:
             template = self.env.from_string(template_content)
             rendered = template.render(**variables)
+            # Validate rendered CLI against command guardrails (N5)
+            validate_commands(rendered)
             # Ensure trailing newline and clean formatting
             return rendered.strip() + "\n"
         except jinja2.UndefinedError as exc:

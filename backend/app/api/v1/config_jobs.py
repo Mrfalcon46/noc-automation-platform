@@ -30,6 +30,7 @@ from app.schemas.config_job import (
     validate_guided_params,
 )
 from app.services.audit_service import record_audit_log
+from app.services.command_guardrails import validate_commands
 from app.services.template_engine import (
     TemplateEngine,
     render_guided_commands,
@@ -139,6 +140,24 @@ async def submit_config_job(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Cannot supply both raw_commands and guided_feature in the same request",
         )
+
+    if payload.raw_commands:
+        try:
+            validate_commands(payload.raw_commands)
+        except ValueError as exc:
+            await record_audit_log(
+                db,
+                actor=current_user,
+                action="config_job.guardrail_blocked",
+                target_type="config_job",
+                outcome="denied",
+                details={"reason": str(exc), "device_ids": payload.device_ids},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
 
     if not payload.template_id and not payload.raw_commands and not payload.guided_feature:
         raise HTTPException(
@@ -332,9 +351,12 @@ async def list_device_backups(
 
 
 def _negate_line(line: str, is_huawei: bool, is_juniper: bool) -> str | None:
-    """Return the vendor-native negation of a single configuration command."""
+    """Return the vendor-native negation of a single configuration command (skipping sensitive access lines)."""
     s = line.strip()
-    if not s or s.lower() in ("quit", "exit", "return", "commit", "#", "!"):
+    sl = s.lower()
+    if not s or sl in ("quit", "exit", "return", "commit", "#", "!"):
+        return None
+    if sl.startswith(("username ", "enable secret", "aaa ", "line vty", "ip ssh", "ssh ")):
         return None
     if is_juniper:
         if s.startswith("set "):
@@ -449,15 +471,13 @@ def _build_rollback_commands(backup_text: str, vendor: str, pushed_config: str =
 
         flush_ctx()
         if rollback:
-            return "\n".join(rollback)
+            rendered_rollback = "\n".join(rollback)
+            validate_commands(rendered_rollback)
+            return rendered_rollback
 
-    # Fallback: sanitized full backup snapshot (when no pushed_config is attached)
-    skip_prefixes = ("#", "!", "return", "sysversion", "building configuration", "current configuration", "last configuration")
-    cleaned = [
-        line for line in (backup_text or "").splitlines()
-        if line.strip() and not line.strip().lower().startswith(skip_prefixes)
-    ]
-    return "\n".join(cleaned)
+    raise ValueError(
+        "Cannot generate safe surgical rollback: no pushed_config recorded or no reversible commands found"
+    )
 
 
 @router.post("/backups/{backup_id}/rollback", response_model=ConfigRollbackResponse, status_code=status.HTTP_202_ACCEPTED)
@@ -468,7 +488,7 @@ async def rollback_from_backup(
 ):
     """
     1-Click Automated Rollback (Contract C10).
-    Re-applies the pre-change running-config snapshot back to the switch via Celery.
+    Generates validated surgical rollback commands and dispatches via Celery.
     """
     backup = await db.scalar(select(ConfigBackup).where(ConfigBackup.id == backup_id))
     if not backup:
@@ -477,6 +497,11 @@ async def rollback_from_backup(
     device = await db.scalar(select(Device).where(Device.id == backup.device_id))
     if not device:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Target device {backup.device_id} not found")
+    if getattr(device, "review_state", "approved") == "needs_review":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device is flagged 'needs_review' and requires admin approval before rollback",
+        )
 
     pushed_config = ""
     if backup.job_id:
@@ -486,7 +511,10 @@ async def rollback_from_backup(
         if orig_res and orig_res.rendered_config:
             pushed_config = orig_res.rendered_config
 
-    rollback_commands = _build_rollback_commands(backup.config_text, device.vendor, pushed_config)
+    try:
+        rollback_commands = _build_rollback_commands(backup.config_text, device.vendor, pushed_config)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
     job_uuid = str(uuid.uuid4())
     rollback_job = ConfigJob(
@@ -499,6 +527,15 @@ async def rollback_from_backup(
         created_by_id=current_user.id,
     )
     db.add(rollback_job)
+    await db.flush()
+    await record_audit_log(
+        db,
+        actor=current_user,
+        action="config_job.rollback",
+        target_type="device",
+        target_id=device.id,
+        details={"backup_id": backup.id, "rollback_job_id": job_uuid},
+    )
     await db.commit()
 
     execute_config_job_task.delay(job_uuid, [device.id])
@@ -532,6 +569,25 @@ async def preview_config_diff(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Cannot supply both raw_commands and guided_feature in the same request",
         )
+
+    if payload.raw_commands:
+        try:
+            validate_commands(payload.raw_commands)
+        except ValueError as exc:
+            await record_audit_log(
+                db,
+                actor=current_user,
+                action="config_job.guardrail_blocked",
+                target_type="config_job_preview",
+                target_id=payload.device_id,
+                outcome="denied",
+                details={"reason": str(exc)},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
     if payload.skip_interface_check:
         if current_user.role != UserRole.ADMIN:
             await record_audit_log(
@@ -587,6 +643,13 @@ async def preview_config_diff(
                 ) from exc
         else:
             candidate_config = (payload.raw_commands or "").strip() + "\n"
+            try:
+                validate_commands(candidate_config)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=str(exc),
+                ) from exc
 
     # Find latest backup baseline for comparison
     latest_backup = await db.scalar(

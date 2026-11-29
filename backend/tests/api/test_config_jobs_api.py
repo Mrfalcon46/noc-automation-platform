@@ -130,7 +130,7 @@ async def test_rollback_from_backup(
     test_async_session: AsyncSession,
     auth_headers: dict,
 ):
-    from app.models.config_job import ConfigBackup
+    from app.models.config_job import ConfigBackup, ConfigJob, ConfigResult
 
     dev = Device(
         hostname="sw-rollback-01",
@@ -141,10 +141,28 @@ async def test_rollback_from_backup(
     test_async_session.add(dev)
     await test_async_session.flush()
 
+    orig_job = ConfigJob(
+        job_id="orig-rb-test-01",
+        raw_commands="interface Gi0/1\n no shutdown\nexit",
+        status="completed",
+        total_devices=1,
+    )
+    test_async_session.add(orig_job)
+    await test_async_session.flush()
+    test_async_session.add(
+        ConfigResult(
+            job_id=orig_job.id,
+            device_id=dev.id,
+            status="success",
+            rendered_config="interface Gi0/1\n no shutdown\nexit",
+        )
+    )
+
     backup = ConfigBackup(
         device_id=dev.id,
         config_text="hostname sw-rollback-01\ninterface Gi0/1\n shutdown\n",
         backup_type="pre_change",
+        job_id=orig_job.id,
     )
     test_async_session.add(backup)
     await test_async_session.flush()
