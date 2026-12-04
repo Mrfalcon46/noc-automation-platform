@@ -17,6 +17,6 @@ fakeredis[lua]>=2.23.0
 factory-boy>=3.3.0
 
 # Linting, Security & Formatting
-ruff>=0.4.0
+ruff>=0.16.4
 bandit>=1.7.8
 
