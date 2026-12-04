@@ -29,7 +29,7 @@ jobs:
       DATABASE_SYNC_URL: sqlite:///./test_noc.db
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.11+
         uses: actions/setup-python@v5
@@ -70,7 +70,7 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
