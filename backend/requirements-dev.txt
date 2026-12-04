@@ -11,7 +11,7 @@ aiosqlite>=0.20.0
 respx>=0.21.1
 
 # Mock Redis (Unit tests without Docker)
-fakeredis[lua]>=2.23.0
+fakeredis[lua]>=2.37.1
 
 # Test Data Factories
 factory-boy>=3.3.0
